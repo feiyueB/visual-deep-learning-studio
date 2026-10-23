@@ -1,0 +1,21 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: WenQuanYi Micro Hei 文泉驿微米黑
+Source: https://downloads.sourceforge.net/project/wqy/wqy-microhei/0.2.0-beta/wqy-microhei-0.2.0-beta.tar.gz
+
+Files: *
+Copyright: 2008-2009, The WenQuanYi Project Board of Trustees
+           2008-2009, Qianqian Fangi [FangQ]
+           2008-2009, mozbug
+ .
+           Based on Google Droid font family shipped in Android SDK (1.0),
+           including Droid Sans Fallback, Droid Sans and Droid Sans Mono:
+           2006-2008, Google Corporation
+           2006-2008, Steve Matteson, Ascender Corp.
+ .
+           Some CJK punctuations were imported from Ume-Font:
+           2003-2004, Electronic Font Open Laboratory (/efont/)
+           1990-2003, Wada Laboratory, the University of Tokyo
+License: Apache-2.0 or GPL-3+ with Font exception
+
+本项目只分发转换为 WOFF2 并裁剪字符集的字体，不包含 Debian 打包文件。
+所附字体按 Apache License 2.0 分发，完整文本见同目录 Apache-2.0.txt。

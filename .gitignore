@@ -1,0 +1,35 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.npm-cache/
+frontend/test-results/
+frontend/playwright-report/
+frontend/.playwright-browsers/
+frontend/.browser-libs/
+frontend/.browser-debs/
+frontend/.browser-cache/
+frontend/.browser-fonts.conf
+frontend/.font-tmp/
+
+# Local runtime artifacts
+logs/
+data/models/*.json
+data/exports/*.py
+!data/models/.gitkeep
+!data/exports/.gitkeep
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# TypeScript build cache
+*.tsbuildinfo
