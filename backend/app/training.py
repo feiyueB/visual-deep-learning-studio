@@ -123,6 +123,23 @@ def _r2_score(target: torch.Tensor, prediction: torch.Tensor) -> float:
     return float((1.0 - residual / total).item())
 
 
+def _config_nodes(graph: GraphDocument) -> tuple[dict[str, Any], dict[str, Any]]:
+    loss_nodes = [node for node in graph.nodes if node.type == "loss"]
+    optimizer_nodes = [node for node in graph.nodes if node.type == "optimizer"]
+    if len(loss_nodes) > 1:
+        raise ValueError("图中最多只能有一个 Loss 配置节点。")
+    if len(optimizer_nodes) > 1:
+        raise ValueError("图中最多只能有一个 Optimizer 配置节点。")
+    loss = loss_nodes[0].data.params if loss_nodes else {"loss_type": "auto"}
+    optimizer = optimizer_nodes[0].data.params if optimizer_nodes else {
+        "optimizer_type": "adam",
+        "learning_rate": 0.05,
+        "momentum": 0.9,
+        "weight_decay": 0.0,
+    }
+    return loss, optimizer
+
+
 def train_events(
     graph_payload: dict[str, Any],
     data_id: str,
@@ -183,19 +200,81 @@ def train_events(
         with torch.inference_mode():
             probe = model(input_tensor)
         is_classification = probe.dim() > 1 and int(probe.shape[-1]) > 1
-        if is_classification:
+        loss_config, optimizer_config = _config_nodes(graph)
+        requested_loss = str(loss_config.get("loss_type", "auto"))
+        is_language_model = (
+            probe.dim() == 3
+            and int(probe.shape[-1]) > 1
+            and requested_loss in {"auto", "next_token"}
+        )
+        if is_language_model:
+            vocab_size = int(probe.shape[-1])
+            token_ids = input_tensor.argmax(dim=-1).long()
+            if token_ids.shape[1] < 2:
+                raise ValueError("Nano-GPT 训练至少需要长度为 2 的 token 序列。")
+            targets = token_ids[:, 1:].reshape(-1).to(device)
+            class_names = [f"token_{index}" for index in range(vocab_size)]
+            criterion = nn.CrossEntropyLoss()
+            loss_name = "CrossEntropyLoss (next token)"
+            task_type = "language_model"
+        elif is_classification:
             num_classes = int(probe.shape[-1])
             targets, class_names = _classification_targets(labels, num_classes)
             targets = targets.to(device)
+            if requested_loss not in {"auto", "cross_entropy"}:
+                raise ValueError(f"分类任务不支持 {requested_loss} 作为损失函数。")
             criterion: nn.Module = nn.CrossEntropyLoss()
+            loss_name = "CrossEntropyLoss"
             task_type = "classification"
         else:
             targets = _regression_targets(labels).to(device)
-            criterion = nn.MSELoss()
+            if requested_loss == "auto":
+                requested_loss = "mse"
+            if requested_loss == "cross_entropy":
+                raise ValueError("回归任务不能使用 CrossEntropyLoss。")
+            if requested_loss == "l1":
+                criterion = nn.L1Loss()
+            elif requested_loss == "huber":
+                delta = float(loss_config.get("huber_delta", 1.0))
+                criterion = nn.HuberLoss(delta=delta)
+            else:
+                criterion = nn.MSELoss()
+            loss_name = {
+                "mse": "MSELoss",
+                "l1": "L1Loss",
+                "huber": "HuberLoss",
+            }.get(requested_loss, "MSELoss")
             class_names = []
             task_type = "regression"
 
-        optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+        optimizer_type = str(optimizer_config.get("optimizer_type", "adam"))
+        configured_lr = float(optimizer_config.get("learning_rate", learning_rate))
+        weight_decay = float(optimizer_config.get("weight_decay", 0.0))
+        momentum = float(optimizer_config.get("momentum", 0.9))
+        if optimizer_type == "adamw":
+            optimizer = torch.optim.AdamW(
+                model.parameters(), lr=configured_lr, weight_decay=weight_decay
+            )
+            optimizer_name = "AdamW"
+        elif optimizer_type == "sgd":
+            optimizer = torch.optim.SGD(
+                model.parameters(),
+                lr=configured_lr,
+                momentum=momentum,
+                weight_decay=weight_decay,
+            )
+            optimizer_name = "SGD"
+        elif optimizer_type == "rmsprop":
+            optimizer = torch.optim.RMSprop(
+                model.parameters(), lr=configured_lr, weight_decay=weight_decay
+            )
+            optimizer_name = "RMSprop"
+        else:
+            optimizer = torch.optim.Adam(
+                model.parameters(), lr=configured_lr, weight_decay=weight_decay
+            )
+            optimizer_name = "Adam"
+        learning_rate = configured_lr
         yield {
             "type": "start",
             "taskType": task_type,
@@ -205,6 +284,8 @@ def train_events(
             "parameterCount": int(sum(parameter.numel() for parameter in model.parameters())),
             "epochs": epochs,
             "learningRate": learning_rate,
+            "lossName": loss_name,
+            "optimizerName": optimizer_name,
             "device": str(device),
             "threads": torch.get_num_threads(),
             "dataFilename": meta.get("filename", "uploaded-data"),
@@ -215,7 +296,9 @@ def train_events(
             model.train()
             optimizer.zero_grad(set_to_none=True)
             output = model(input_tensor)
-            if task_type == "classification":
+            if task_type == "language_model":
+                loss = criterion(output[:, :-1, :].reshape(-1, output.shape[-1]), targets)
+            elif task_type == "classification":
                 loss = criterion(output.reshape(input_tensor.shape[0], -1), targets)
             else:
                 loss = criterion(output.reshape(-1), targets)
@@ -225,11 +308,19 @@ def train_events(
 
             with torch.inference_mode():
                 evaluated = model(input_tensor)
-                if task_type == "classification":
+                if task_type == "language_model":
+                    lm_logits = evaluated[:, :-1, :].reshape(-1, evaluated.shape[-1])
+                    predicted = lm_logits.argmax(dim=1)
+                    accuracy = float((predicted == targets).float().mean().item())
+                    metrics: dict[str, Any] = {
+                        "loss": round(float(loss.item()), 6),
+                        "accuracy": round(accuracy, 6),
+                    }
+                elif task_type == "classification":
                     probabilities = F.softmax(evaluated.reshape(input_tensor.shape[0], -1), dim=1)
                     predicted = probabilities.argmax(dim=1)
                     accuracy = float((predicted == targets).float().mean().item())
-                    metrics: dict[str, Any] = {
+                    metrics = {
                         "loss": round(float(loss.item()), 6),
                         "accuracy": round(accuracy, 6),
                     }

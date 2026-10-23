@@ -9,16 +9,26 @@ export function ModuleNode({ data, selected }: NodeProps<StudioNode>) {
   const status = inference?.status ?? 'unknown'
   const style = { '--module-color': definition.color } as CSSProperties
   const isAdd = data.moduleType === 'add'
-  const hasInput = data.moduleType !== 'input'
-  const hasOutput = data.moduleType !== 'output'
+  const isDecoder = data.moduleType === 'decoder'
+  const isConfig = data.moduleType === 'loss' || data.moduleType === 'optimizer'
+  const hasInput = !isConfig && data.moduleType !== 'input'
+  const hasOutput = !isConfig && data.moduleType !== 'output'
 
   return (
     <div
       className={`module-node ${selected ? 'is-selected' : ''} status-${status}`}
       style={style}
     >
-      {hasInput && !isAdd && (
+      {hasInput && !isAdd && !isDecoder && (
         <Handle type="target" position={Position.Left} id="in" className="node-handle target-handle" />
+      )}
+      {isDecoder && (
+        <>
+          <Handle type="target" position={Position.Left} id="tgt" className="node-handle target-handle" style={{ top: '38%' }} />
+          <Handle type="target" position={Position.Left} id="memory" className="node-handle target-handle" style={{ top: '70%' }} />
+          <span className="port-chip port-a">tgt</span>
+          <span className="port-chip port-b">mem</span>
+        </>
       )}
       {isAdd && (
         <>
@@ -47,7 +57,7 @@ export function ModuleNode({ data, selected }: NodeProps<StudioNode>) {
       <div className="module-node-header">
         <span className="module-icon">{definition.icon}</span>
         <div className="module-title-wrap">
-          <strong>{definition.label}</strong>
+          <strong>{data.label || definition.label}</strong>
           <span>{definition.displayName}</span>
         </div>
         <span className={`node-status-dot ${status}`} title={statusLabel(status)} />
@@ -55,18 +65,26 @@ export function ModuleNode({ data, selected }: NodeProps<StudioNode>) {
 
       <div className="module-node-body">
         <div className="node-summary">{paramSummary(data.moduleType, data.params)}</div>
-        <div className="shape-row">
-          <span className="shape-label">入</span>
-          <code>
-            {isAdd
-              ? `${formatShape(inference?.inputShapes?.[0])} / ${formatShape(inference?.inputShapes?.[1])}`
-              : formatShape(inference?.inputShapes?.[0])}
-          </code>
-        </div>
-        <div className="shape-row">
-          <span className="shape-label out">出</span>
-          <code>{formatShape(inference?.outputShape)}</code>
-        </div>
+        {isConfig ? (
+          <div className="config-node-note">训练配置 · 不参与前向连线</div>
+        ) : (
+          <>
+            <div className="shape-row">
+              <span className="shape-label">入</span>
+              <code>
+                {isAdd
+                  ? `${formatShape(inference?.inputShapes?.[0])} / ${formatShape(inference?.inputShapes?.[1])}`
+                  : isDecoder
+                    ? `tgt ${formatShape(inference?.inputShapes?.[0])} / mem ${formatShape(inference?.inputShapes?.[1])}`
+                    : formatShape(inference?.inputShapes?.[0])}
+              </code>
+            </div>
+            <div className="shape-row">
+              <span className="shape-label out">出</span>
+              <code>{formatShape(inference?.outputShape)}</code>
+            </div>
+          </>
+        )}
         {inference?.error && <div className="node-error">{inference.error}</div>}
       </div>
     </div>

@@ -1,9 +1,12 @@
-import { useRef, useState } from 'react'
-import { MODULE_DEFINITIONS } from '../lib/modules'
+import { useEffect, useRef, useState } from 'react'
+import { CATEGORIES, MODULE_DEFINITIONS } from '../lib/modules'
 import { DATA_LIBRARY, type DataLibraryItem, type SampleDefinition } from '../lib/templates'
-import type { DatasetInfo, ModuleType } from '../types'
+import type { CustomModelSummary, DatasetInfo, ModuleType } from '../types'
 
 type LabelColumn = 'auto' | 'none' | 'last'
+type LibraryDragPayload =
+  | { kind: 'module'; type: ModuleType; category: string }
+  | { kind: 'data'; id: string; category: string }
 
 interface UnifiedSidebarProps {
   expectedInputShape: number[] | null
@@ -16,10 +19,82 @@ interface UnifiedSidebarProps {
   onLoadSample: (sample: SampleDefinition) => Promise<void>
   onClearData: () => void
   onShowData: () => void
+  customModels: CustomModelSummary[]
+  customModelsLoading: boolean
+  onReuseCustomModel: (model: CustomModelSummary) => Promise<void>
 }
 
-const MODULE_CATEGORIES = ['基础', '视觉', '组合']
-const DATA_CATEGORIES: DataLibraryItem['category'][] = ['分类任务', '回归任务', '图像任务']
+const MODULE_CATEGORIES = CATEGORIES
+const DATA_CATEGORIES: DataLibraryItem['category'][] = ['分类任务', '回归任务', '图像任务', '序列任务', '语言模型']
+
+const LIBRARY_LAYOUT_KEY = 'vdl.library-layout.v1'
+
+function initialModuleLayout(): Record<string, ModuleType[]> {
+  const base: Record<string, ModuleType[]> = Object.fromEntries(
+    CATEGORIES.map((category) => [
+      category,
+      MODULE_DEFINITIONS.filter((module) => module.category === category).map((module) => module.type),
+    ]),
+  )
+  try {
+    const saved = JSON.parse(localStorage.getItem(LIBRARY_LAYOUT_KEY) ?? 'null') as
+      | { moduleLayout?: Record<string, ModuleType[]>; libraryOrder?: string[] }
+      | null
+    if (saved?.moduleLayout) {
+      for (const category of CATEGORIES) {
+        const valid = (saved.moduleLayout[category] ?? []).filter((type) =>
+          base[category]?.includes(type),
+        )
+        base[category] = [...valid, ...(base[category] ?? []).filter((type) => !valid.includes(type))]
+      }
+    }
+  } catch {
+    // Corrupt localStorage must not break the library.
+  }
+  return base
+}
+
+function initialDataLayout(): Record<string, DataLibraryItem[]> {
+  const base: Record<string, DataLibraryItem[]> = Object.fromEntries(
+    DATA_CATEGORIES.map((category) => [
+      category,
+      DATA_LIBRARY.filter((item) => item.category === category),
+    ]),
+  )
+  try {
+    const saved = JSON.parse(localStorage.getItem(LIBRARY_LAYOUT_KEY) ?? 'null') as
+      | { dataOrder?: Record<string, string[]> }
+      | null
+    if (saved?.dataOrder) {
+      for (const category of DATA_CATEGORIES) {
+        const byId = new Map(base[category]?.map((item) => [item.id, item]))
+        const ordered = (saved.dataOrder[category] ?? [])
+          .map((id) => byId.get(id))
+          .filter((item): item is DataLibraryItem => Boolean(item))
+        const missing = (base[category] ?? []).filter((item) => !ordered.some((entry) => entry.id === item.id))
+        base[category] = [...ordered, ...missing]
+      }
+    }
+  } catch {
+    // Ignore stale layouts.
+  }
+  return base
+}
+
+function initialLibraryOrder(): Array<'modules' | 'data'> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LIBRARY_LAYOUT_KEY) ?? 'null') as
+      | { libraryOrder?: string[] }
+      | null
+    const order = (saved?.libraryOrder ?? []).filter(
+      (item): item is 'modules' | 'data' => item === 'modules' || item === 'data',
+    )
+    if (order.length === 2 && order[0] !== order[1]) return order
+  } catch {
+    // Ignore.
+  }
+  return ['modules', 'data']
+}
 
 export function UnifiedSidebar({
   expectedInputShape,
@@ -32,6 +107,9 @@ export function UnifiedSidebar({
   onLoadSample,
   onClearData,
   onShowData,
+  customModels,
+  customModelsLoading,
+  onReuseCustomModel,
 }: UnifiedSidebarProps) {
   const csvInputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
@@ -41,22 +119,126 @@ export function UnifiedSidebar({
     基础: true,
     视觉: true,
     组合: true,
+    '我的封装': true,
   })
   const [openDataCategories, setOpenDataCategories] = useState<Record<string, boolean>>({
     '分类任务': true,
     '回归任务': true,
     '图像任务': true,
+    '序列任务': true,
+    '语言模型': true,
     本地上传: true,
     当前数据: true,
   })
   const [labelColumn, setLabelColumn] = useState<LabelColumn>('auto')
   const [imageLabel, setImageLabel] = useState('')
+  const [moduleLayout, setModuleLayout] = useState<Record<string, ModuleType[]>>(initialModuleLayout)
+  const [dataLayout, setDataLayout] = useState<Record<string, DataLibraryItem[]>>(initialDataLayout)
+  const [libraryOrder, setLibraryOrder] = useState<Array<'modules' | 'data'>>(initialLibraryOrder)
+  const [draggedRoot, setDraggedRoot] = useState<'modules' | 'data' | null>(null)
+  const draggedRootRef = useRef<'modules' | 'data' | null>(null)
+
+  useEffect(() => {
+    localStorage.setItem(
+      LIBRARY_LAYOUT_KEY,
+      JSON.stringify({
+        moduleLayout,
+        dataOrder: Object.fromEntries(
+          Object.entries(dataLayout).map(([category, items]) => [category, items.map((item) => item.id)]),
+        ),
+        libraryOrder,
+      }),
+    )
+  }, [moduleLayout, dataLayout, libraryOrder])
 
   const toggleModuleCategory = (category: string) => {
     setOpenModuleCategories((current) => ({ ...current, [category]: !current[category] }))
   }
   const toggleDataCategory = (category: string) => {
     setOpenDataCategories((current) => ({ ...current, [category]: !current[category] }))
+  }
+
+  const readLibraryDrag = (event: React.DragEvent): LibraryDragPayload | null => {
+    const raw = event.dataTransfer.getData('application/visual-dl-library-item')
+    if (!raw) return null
+    try {
+      return JSON.parse(raw) as LibraryDragPayload
+    } catch {
+      return null
+    }
+  }
+
+  const startLibraryDrag = (
+    event: React.DragEvent,
+    payload: LibraryDragPayload,
+  ) => {
+    event.dataTransfer.setData('application/visual-dl-library-item', JSON.stringify(payload))
+    event.dataTransfer.effectAllowed = 'move'
+  }
+
+  const moveModule = (
+    source: Extract<LibraryDragPayload, { kind: 'module' }>,
+    targetCategory: string,
+    targetType?: ModuleType,
+  ) => {
+    if (source.category === targetCategory && source.type === targetType) return
+    setModuleLayout((current) => {
+      const sourceItems = [...(current[source.category] ?? [])].filter((type) => type !== source.type)
+      const targetItems = source.category === targetCategory
+        ? sourceItems
+        : [...(current[targetCategory] ?? [])]
+      const targetIndex = targetType ? targetItems.indexOf(targetType) : targetItems.length
+      targetItems.splice(targetIndex < 0 ? targetItems.length : targetIndex, 0, source.type)
+      return { ...current, [source.category]: sourceItems, [targetCategory]: targetItems }
+    })
+  }
+
+  const moveData = (
+    source: Extract<LibraryDragPayload, { kind: 'data' }>,
+    targetCategory: string,
+    targetId?: string,
+  ) => {
+    if (source.category === targetCategory && source.id === targetId) return
+    setDataLayout((current) => {
+      const sourceItems = [...(current[source.category] ?? [])].filter((item) => item.id !== source.id)
+      const moved = (current[source.category] ?? []).find((item) => item.id === source.id)
+      if (!moved) return current
+      const targetItems = source.category === targetCategory
+        ? sourceItems
+        : [...(current[targetCategory] ?? [])]
+      const targetIndex = targetId ? targetItems.findIndex((item) => item.id === targetId) : targetItems.length
+      targetItems.splice(targetIndex < 0 ? targetItems.length : targetIndex, 0, moved)
+      return { ...current, [source.category]: sourceItems, [targetCategory]: targetItems }
+    })
+  }
+
+  const handleItemDrop = (
+    event: React.DragEvent,
+    targetKind: 'module' | 'data',
+    targetCategory: string,
+    targetId?: string,
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const source = readLibraryDrag(event)
+    if (!source || source.kind !== targetKind) return
+    if (source.kind === 'module') {
+      moveModule(source, targetCategory, targetId as ModuleType | undefined)
+    } else {
+      moveData(source, targetCategory, targetId)
+    }
+  }
+
+  const handleFolderDrop = (
+    event: React.DragEvent,
+    targetKind: 'module' | 'data',
+    targetCategory: string,
+  ) => {
+    event.preventDefault()
+    const source = readLibraryDrag(event)
+    if (!source || source.kind !== targetKind) return
+    if (source.kind === 'module') moveModule(source, targetCategory)
+    else moveData(source, targetCategory)
   }
 
   const uploadFile = async (file: File | undefined, image: boolean) => {
@@ -74,25 +256,96 @@ export function UnifiedSidebar({
         <p>模块和真实数据放在同一列</p>
       </div>
 
-      <div className="library-scroll">
-        <section className={`library-root ${modulesOpen ? 'open' : ''}`}>
-          <button className="library-root-header" onClick={() => setModulesOpen((value) => !value)}>
+      <div
+        className="library-scroll"
+        onDragOverCapture={(event) => {
+          const types = Array.from(event.dataTransfer.types)
+          if (
+            types.includes('application/visual-dl-library-root') ||
+            types.includes('application/visual-dl-library-item')
+          ) {
+            event.preventDefault()
+          }
+        }}
+        onDropCapture={(event) => {
+          const rootSource = (event.dataTransfer.getData('application/visual-dl-library-root') || draggedRootRef.current) as
+            | 'modules'
+            | 'data'
+            | ''
+          if (rootSource === 'modules' || rootSource === 'data') {
+            event.preventDefault()
+            const targetElement = (event.target as HTMLElement).closest('[data-library]') as HTMLElement | null
+            const target = targetElement?.dataset.library
+            if ((target === 'modules' || target === 'data') && target !== rootSource) {
+              setLibraryOrder(rootSource === 'modules' ? ['data', 'modules'] : ['modules', 'data'])
+            }
+            draggedRootRef.current = null
+            setDraggedRoot(null)
+            return
+          }
+
+          const source = readLibraryDrag(event)
+          if (!source) return
+          const targetElement = (event.target as HTMLElement).closest('[data-drop-kind]') as HTMLElement | null
+          const targetKind = targetElement?.dataset.dropKind as 'module' | 'data' | undefined
+          const targetCategory = targetElement?.dataset.dropCategory
+          if (!targetKind || targetKind !== source.kind || !targetCategory) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (source.kind === 'module') {
+            moveModule(source, targetCategory, targetElement?.dataset.dropId as ModuleType | undefined)
+          } else {
+            moveData(source, targetCategory, targetElement?.dataset.dropId)
+          }
+        }}
+      >
+        <section
+          className={`library-root ${modulesOpen ? 'open' : ''}`}
+          data-library="modules"
+          style={{ order: libraryOrder.indexOf('modules') }}
+          onDragOver={(event) => event.preventDefault()}
+
+        >
+          <div className="library-root-header" role="button" tabIndex={0} onClick={() => setModulesOpen((value) => !value)}>
+            <span
+              className="library-drag-grip"
+              draggable
+              title="拖动调整库顺序"
+              onClick={(event) => event.stopPropagation()}
+              onDragStart={(event) => {
+                event.stopPropagation()
+                setDraggedRoot('modules')
+                draggedRootRef.current = 'modules'
+                event.dataTransfer.setData('application/visual-dl-library-root', 'modules')
+                event.dataTransfer.effectAllowed = 'move'
+              }}
+              onDragEnd={() => { setDraggedRoot(null); draggedRootRef.current = null }}
+            >⠿</span>
             <span className="library-root-icon modules">M</span>
             <span>
               <strong>模块库</strong>
               <small>{MODULE_DEFINITIONS.length} 个模块</small>
             </span>
             <span className="tree-chevron">{modulesOpen ? '▾' : '▸'}</span>
-          </button>
+          </div>
           {modulesOpen && (
             <div className="library-tree">
               {MODULE_CATEGORIES.map((category) => {
-                const modules = MODULE_DEFINITIONS.filter((item) => item.category === category)
+                const modules = (moduleLayout[category] ?? [])
+                  .map((type) => MODULE_DEFINITIONS.find((item) => item.type === type))
+                  .filter((item): item is NonNullable<typeof item> => Boolean(item))
                 if (!modules.length) return null
                 const isOpen = openModuleCategories[category] !== false
                 return (
                   <div className="tree-folder" key={category}>
-                    <button className="tree-folder-header" onClick={() => toggleModuleCategory(category)}>
+                    <button
+                      className="tree-folder-header"
+                      data-drop-kind="module"
+                      data-drop-category={category}
+                      onClick={() => toggleModuleCategory(category)}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => handleFolderDrop(event, 'module', category)}
+                    >
                       <span className="tree-chevron">{isOpen ? '▾' : '▸'}</span>
                       <span>{category}</span>
                       <small>{modules.length}</small>
@@ -103,11 +356,16 @@ export function UnifiedSidebar({
                           <button
                             key={definition.type}
                             className="palette-item compact"
+                            data-drop-kind="module"
+                            data-drop-category={category}
+                            data-drop-id={definition.type}
                             draggable
                             onDragStart={(event) => {
                               event.dataTransfer.setData('application/visual-dl-module', definition.type)
-                              event.dataTransfer.effectAllowed = 'move'
+                              startLibraryDrag(event, { kind: 'module', type: definition.type, category })
                             }}
+                            onDragOver={(event) => event.preventDefault()}
+                            onDrop={(event) => handleItemDrop(event, 'module', category, definition.type)}
                             onClick={() => onAddModule(definition.type)}
                             title={definition.description}
                           >
@@ -128,28 +386,87 @@ export function UnifiedSidebar({
                   </div>
                 )
               })}
+
+              <div className="tree-folder">
+                <button className="tree-folder-header" onClick={() => toggleModuleCategory('我的封装')}>
+                  <span className="tree-chevron">{openModuleCategories['我的封装'] !== false ? '▾' : '▸'}</span>
+                  <span>我的封装</span>
+                  <small>{customModels.length}</small>
+                </button>
+                {openModuleCategories['我的封装'] !== false && (
+                  <div className="tree-children">
+                    {customModelsLoading && <div className="library-hint">加载封装模型…</div>}
+                    {!customModelsLoading && customModels.length === 0 && (
+                      <div className="library-hint">点击顶部“封装模型”保存第一张可复用模型图。</div>
+                    )}
+                    {customModels.map((model) => (
+                      <button
+                        className="custom-model-item"
+                        key={model.id}
+                        onClick={() => void onReuseCustomModel(model)}
+                        title={model.description || model.name}
+                      >
+                        <span className="data-file-icon model">MDL</span>
+                        <span>
+                          <strong>{model.name}</strong>
+                          <small>
+                            {model.nodeCount} 节点 · {model.parameterCount.toLocaleString()} 参数
+                          </small>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </section>
 
-        <section className={`library-root ${dataOpen ? 'open' : ''}`}>
-          <button className="library-root-header" onClick={() => setDataOpen((value) => !value)}>
+        <section
+          className={`library-root ${dataOpen ? 'open' : ''}`}
+          data-library="data"
+          style={{ order: libraryOrder.indexOf('data') }}
+          onDragOver={(event) => event.preventDefault()}
+
+        >
+          <div className="library-root-header" role="button" tabIndex={0} onClick={() => setDataOpen((value) => !value)}>
+            <span
+              className="library-drag-grip"
+              draggable
+              title="拖动调整库顺序"
+              onClick={(event) => event.stopPropagation()}
+              onDragStart={(event) => {
+                event.stopPropagation()
+                setDraggedRoot('data')
+                draggedRootRef.current = 'data'
+                event.dataTransfer.setData('application/visual-dl-library-root', 'data')
+                event.dataTransfer.effectAllowed = 'move'
+              }}
+              onDragEnd={() => { setDraggedRoot(null); draggedRootRef.current = null }}
+            >⠿</span>
             <span className="library-root-icon data">D</span>
             <span>
               <strong>数据库</strong>
               <small>示例与上传数据</small>
             </span>
             <span className="tree-chevron">{dataOpen ? '▾' : '▸'}</span>
-          </button>
+          </div>
 
           {dataOpen && (
             <div className="library-tree">
               {DATA_CATEGORIES.map((category) => {
-                const items = DATA_LIBRARY.filter((item) => item.category === category)
+                const items = dataLayout[category] ?? []
                 const isOpen = openDataCategories[category] !== false
                 return (
                   <div className="tree-folder" key={category}>
-                    <button className="tree-folder-header" onClick={() => toggleDataCategory(category)}>
+                    <button
+                      className="tree-folder-header"
+                      data-drop-kind="data"
+                      data-drop-category={category}
+                      onClick={() => toggleDataCategory(category)}
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => handleFolderDrop(event, 'data', category)}
+                    >
                       <span className="tree-chevron">{isOpen ? '▾' : '▸'}</span>
                       <span>{category}</span>
                       <small>{items.length}</small>
@@ -160,7 +477,14 @@ export function UnifiedSidebar({
                           <button
                             className="data-library-item"
                             key={item.id}
+                            data-drop-kind="data"
+                            data-drop-category={category}
+                            data-drop-id={item.id}
+                            draggable
                             disabled={uploading}
+                            onDragStart={(event) => startLibraryDrag(event, { kind: 'data', id: item.id, category })}
+                            onDragOver={(event) => event.preventDefault()}
+                            onDrop={(event) => handleItemDrop(event, 'data', category, item.id)}
                             onClick={() => void onLoadSample(item.sample)}
                             title={item.description}
                           >
@@ -274,7 +598,7 @@ export function UnifiedSidebar({
 
       <div className="sidebar-footnote">
         <strong>操作提示</strong>
-        <span>拖拽模块到画布 · 点击数据加载到当前标签页 · 每个标签页独立保存状态</span>
+        <span>拖动 ⠿ 调整库/模块/数据顺序 · 拖模块到画布 · 点击数据加载</span>
       </div>
     </aside>
   )

@@ -1,6 +1,6 @@
 import type { Edge, Node } from '@xyflow/react'
 
-export type ModuleType = 'input' | 'linear' | 'conv2d' | 'relu' | 'flatten' | 'add' | 'output'
+export type ModuleType = 'input' | 'linear' | 'conv2d' | 'relu' | 'gelu' | 'silu' | 'tanh' | 'sigmoid' | 'swiglu' | 'attention' | 'encoder' | 'decoder' | 'positional_encoding' | 'layer_norm' | 'flatten' | 'add' | 'output' | 'loss' | 'optimizer'
 
 export interface ParamSpec {
   name: string
@@ -91,13 +91,14 @@ export interface DatasetInfo {
 export interface TaskPreviewItem {
   sampleIndex: number
   predictedClass?: string
+  sequencePosition?: number
   confidence?: number
   prediction?: number
   actualLabel?: string | number
 }
 
 export interface TaskPreview {
-  type: 'classification' | 'regression'
+  type: 'classification' | 'regression' | 'language_model'
   name: string
   numClasses?: number
   classNames?: string[]
@@ -230,8 +231,10 @@ export interface GradientSnapshot {
 
 export interface TrainingEvent {
   type: 'start' | 'epoch' | 'done' | 'error'
-  taskType?: 'classification' | 'regression'
+  taskType?: 'classification' | 'regression' | 'language_model'
   classNames?: string[]
+  lossName?: string
+  optimizerName?: string
   batchSize?: number
   inputShape?: number[]
   parameterCount?: number
@@ -246,4 +249,26 @@ export interface TrainingEvent {
   gradients?: GradientSnapshot[]
   elapsedMs?: number
   error?: string
+}
+
+
+export interface CustomModelSummary {
+  id: string
+  name: string
+  description: string
+  savedAt: string
+  nodeCount: number
+  edgeCount: number
+  parameterCount: number
+  inputShape: number[] | null
+  outputShape: number[] | null
+}
+
+export interface SavedCustomModel {
+  id: string
+  name: string
+  description: string
+  savedAt: string
+  summary: CustomModelSummary
+  graph: GraphPayload
 }

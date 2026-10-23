@@ -21,7 +21,7 @@ import { DataWorkspace } from './components/DataWorkspace'
 import { ModuleNode } from './components/ModuleNode'
 import { Inspector } from './components/Inspector'
 import { RunPanel } from './components/RunPanel'
-import { ExportCodeModal, LoadModelModal, SaveModelModal } from './components/Modals'
+import { EncapsulateModelModal, ExportCodeModal, LoadModelModal, SaveModelModal } from './components/Modals'
 import {
   buildGraphPayload,
   deleteData,
@@ -29,21 +29,26 @@ import {
   getComputeInfo,
   healthCheck,
   inferGraph,
+  listCustomModels,
+  loadCustomModel,
   loadModel,
   runGraph,
   saveModel,
+  saveCustomModel,
   uploadData,
 } from './lib/api'
 import { MODULE_BY_TYPE, defaultParams } from './lib/modules'
 import { GRAPH_TEMPLATES, cloneTemplate, type SampleDefinition } from './lib/templates'
 import type {
   ComputeDevice,
+  CustomModelSummary,
   DatasetInfo,
   ExportResponse,
   GraphPayload,
   InferenceResponse,
   ModuleType,
   RunResponse,
+  SavedCustomModel,
   StudioEdge,
   StudioNode,
   ToastMessage,
@@ -72,8 +77,6 @@ function decoratedEdges(edges: StudioEdge[]): StudioEdge[] {
 }
 
 
-const INITIAL_TEMPLATE = GRAPH_TEMPLATES[0]
-
 function parseShapeText(value: unknown): number[] | null {
   if (Array.isArray(value)) return value.map(Number)
   if (typeof value !== 'string' || !value.trim()) return null
@@ -87,29 +90,64 @@ function sameShape(left: number[], right: number[] | null): boolean {
   return Boolean(right && left.length === right.length && left.every((value, index) => value === right[index]))
 }
 
+
+function graphPayloadToStudio(graph: GraphPayload): { nodes: StudioNode[]; edges: StudioEdge[] } {
+  return {
+    nodes: graph.nodes.map((graphNode) => ({
+      id: graphNode.id,
+      type: 'module',
+      position: graphNode.position,
+      data: {
+        moduleType: graphNode.type,
+        label: graphNode.data.label ?? MODULE_BY_TYPE[graphNode.type].label,
+        params: graphNode.data.params,
+      },
+    })),
+    edges: decoratedEdges(
+      graph.edges.map((graphEdge) => ({
+        ...graphEdge,
+        type: 'smoothstep',
+      })),
+    ),
+  }
+}
+
 interface ModelWorkspaceProps {
   tabId: string
-  initialTemplateId: string
+  initialTemplateId?: string
+  initialGraph?: GraphPayload
+  initialTitle?: string
   onTitleChange: (title: string) => void
   onOpenVisualization: (payload: VisualizationLaunchPayload) => void
+  onReuseCustomModel: (model: SavedCustomModel) => void
 }
 
 function ModelWorkspaceInner({
   tabId,
   initialTemplateId,
+  initialGraph,
+  initialTitle,
   onTitleChange,
   onOpenVisualization,
+  onReuseCustomModel,
 }: ModelWorkspaceProps) {
   const initialTemplate = useMemo(
-    () => GRAPH_TEMPLATES.find((template) => template.id === initialTemplateId) ?? GRAPH_TEMPLATES[0],
-    [initialTemplateId],
+    () => initialGraph
+      ? null
+      : GRAPH_TEMPLATES.find((template) => template.id === initialTemplateId) ?? GRAPH_TEMPLATES[0],
+    [initialGraph, initialTemplateId],
   )
-  const initial = useMemo(() => cloneTemplate(initialTemplate), [initialTemplate])
+  const initial = useMemo(
+    () => initialGraph
+      ? graphPayloadToStudio(initialGraph)
+      : cloneTemplate(initialTemplate ?? GRAPH_TEMPLATES[0]),
+    [initialGraph, initialTemplate],
+  )
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>(initial.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>(decoratedEdges(initial.edges))
-  const [modelName, setModelName] = useState(initialTemplate.name)
+  const [modelName, setModelName] = useState(initialTitle ?? initialGraph?.name ?? initialTemplate?.name ?? '未命名模型')
   const [dataset, setDataset] = useState<DatasetInfo | null>(null)
-  const [sampleDefinition, setSampleDefinition] = useState<SampleDefinition | null>(initialTemplate.sample ?? null)
+  const [sampleDefinition, setSampleDefinition] = useState<SampleDefinition | null>(initialTemplate?.sample ?? null)
   const [uploadingData, setUploadingData] = useState(false)
   const [dataError, setDataError] = useState<string | null>(null)
   const [centerView, setCenterView] = useState<'model' | 'data'>('model')
@@ -129,6 +167,9 @@ function ModelWorkspaceInner({
   const [saveOpen, setSaveOpen] = useState(false)
   const [loadOpen, setLoadOpen] = useState(false)
   const [exportData, setExportData] = useState<ExportResponse | null>(null)
+  const [encapsulateOpen, setEncapsulateOpen] = useState(false)
+  const [customModels, setCustomModels] = useState<CustomModelSummary[]>([])
+  const [customModelsLoading, setCustomModelsLoading] = useState(false)
   const [health, setHealth] = useState<'checking' | 'ok' | 'down'>('checking')
   const [torchVersion, setTorchVersion] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -191,6 +232,21 @@ function ModelWorkspaceInner({
       active = false
     }
   }, [])
+
+  const refreshCustomModels = useCallback(async () => {
+    setCustomModelsLoading(true)
+    try {
+      setCustomModels(await listCustomModels())
+    } catch {
+      // The library remains usable even if the optional custom-model API is unavailable.
+    } finally {
+      setCustomModelsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshCustomModels()
+  }, [refreshCustomModels])
 
   useEffect(() => {
     const requestId = ++inferenceRequest.current
@@ -491,25 +547,27 @@ function ModelWorkspaceInner({
     notify(`模型“${name}”已保存到服务端。`, 'success')
   }
 
+  const handleEncapsulate = async (name: string, description: string) => {
+    await saveCustomModel(name, description, payload)
+    await refreshCustomModels()
+    setEncapsulateOpen(false)
+    notify(`模型“${name}”已封装，可从左侧“我的封装”一键复用。`, 'success')
+  }
+
+  const handleReuseCustomModel = async (model: CustomModelSummary) => {
+    try {
+      const saved = await loadCustomModel(model.id)
+      onReuseCustomModel(saved)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '打开封装模型失败。', 'error')
+    }
+  }
+
   const handleLoad = async (id: string) => {
     const saved = await loadModel(id)
-    const loadedNodes: StudioNode[] = saved.graph.nodes.map((savedNode) => ({
-      id: savedNode.id,
-      type: 'module',
-      position: savedNode.position,
-      data: {
-        moduleType: savedNode.type,
-        label: savedNode.data.label ?? MODULE_BY_TYPE[savedNode.type].label,
-        params: savedNode.data.params,
-      },
-    }))
-    const loadedEdges = decoratedEdges(
-      saved.graph.edges.map((savedEdge) => ({
-        ...savedEdge,
-        id: savedEdge.id,
-        type: 'smoothstep',
-      })),
-    )
+    const loaded = graphPayloadToStudio(saved.graph)
+    const loadedNodes = loaded.nodes
+    const loadedEdges = loaded.edges
     if (dataset) void deleteData(dataset.dataId).catch(() => undefined)
     setDataset(null)
     setSampleDefinition(null)
@@ -615,6 +673,7 @@ function ModelWorkspaceInner({
           <button className="ghost-button" onClick={clearCanvas} title="清空画布">清空</button>
           <button className="secondary-button" onClick={() => setLoadOpen(true)}>打开</button>
           <button className="secondary-button" onClick={() => setSaveOpen(true)}>保存</button>
+          <button className="secondary-button" onClick={() => setEncapsulateOpen(true)}>封装模型</button>
           <button className="secondary-button" onClick={() => void handleExport()}>导出代码</button>
           <button
             className="run-button"
@@ -650,6 +709,9 @@ function ModelWorkspaceInner({
           onLoadSample={handleLoadSampleData}
           onClearData={clearDataset}
           onShowData={() => setCenterView('data')}
+          customModels={customModels}
+          customModelsLoading={customModelsLoading}
+          onReuseCustomModel={handleReuseCustomModel}
         />
 
         <main className="canvas-wrap">
@@ -780,6 +842,12 @@ function ModelWorkspaceInner({
         onLoad={handleLoad}
       />
       <ExportCodeModal data={exportData} onClose={() => setExportData(null)} />
+      <EncapsulateModelModal
+        open={encapsulateOpen}
+        defaultName={modelName}
+        onClose={() => setEncapsulateOpen(false)}
+        onSave={handleEncapsulate}
+      />
 
       <div className="toast-stack">
         {toasts.map((toast) => (

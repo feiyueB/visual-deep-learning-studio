@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ModelWorkspace from './ModelWorkspace'
 import { VisualizationWorkspace } from './components/VisualizationWorkspace'
 import { GRAPH_TEMPLATES } from './lib/templates'
-import type { VisualizationLaunchPayload } from './types'
+import type { GraphPayload, SavedCustomModel, VisualizationLaunchPayload } from './types'
 
 type ModelTab = {
   id: string
   kind: 'model'
   title: string
-  initialTemplateId: string
+  initialTemplateId?: string
+  initialGraph?: GraphPayload
+  initialTitle?: string
 }
 
 type VisualizationTab = {
@@ -40,6 +42,18 @@ export default function App() {
       setActiveTabId(tab.id)
       return [...current, tab]
     })
+  }, [])
+
+  const openCustomModel = useCallback((model: SavedCustomModel) => {
+    const tab: ModelTab = {
+      id: `model-${crypto.randomUUID()}`,
+      kind: 'model',
+      title: model.name,
+      initialGraph: model.graph,
+      initialTitle: model.name,
+    }
+    setTabs((current) => [...current, tab])
+    setActiveTabId(tab.id)
   }, [])
 
   const openVisualization = useCallback((payload: VisualizationLaunchPayload) => {
@@ -139,8 +153,11 @@ export default function App() {
               <ModelWorkspace
                 tabId={tab.id}
                 initialTemplateId={tab.initialTemplateId}
+                initialGraph={tab.initialGraph}
+                initialTitle={tab.initialTitle}
                 onTitleChange={(title) => updateTabTitle(tab.id, title)}
                 onOpenVisualization={openVisualization}
+                onReuseCustomModel={openCustomModel}
               />
             ) : (
               <VisualizationWorkspace payload={tab.payload} />

@@ -12,6 +12,7 @@ from collections import defaultdict, deque
 from typing import Any
 
 from .module_registry import (
+    CONFIG_NODE_TYPES,
     MODULE_BY_TYPE,
     NODE_TYPES,
     SOURCE_HANDLES,
@@ -75,6 +76,26 @@ def require_int(
         parsed = int(value)
     except (TypeError, ValueError) as exc:
         raise ParamError(f"参数 {name} 必须是整数。") from exc
+    if parsed < minimum or parsed > maximum:
+        raise ParamError(f"参数 {name} 必须在 {minimum} 到 {maximum} 之间。")
+    return parsed
+
+
+def require_float(
+    params: dict[str, Any],
+    name: str,
+    *,
+    default: float,
+    minimum: float = 0.0,
+    maximum: float = 1.0,
+) -> float:
+    value = params.get(name, default)
+    if isinstance(value, bool):
+        raise ParamError(f"参数 {name} 必须是数字。")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ParamError(f"参数 {name} 必须是数字。") from exc
     if parsed < minimum or parsed > maximum:
         raise ParamError(f"参数 {name} 必须在 {minimum} 到 {maximum} 之间。")
     return parsed
@@ -229,7 +250,7 @@ def infer_graph(graph: GraphDocument) -> dict[str, Any]:
         if node.type == "output" and outgoing.get(node.id):
             for edge_id in outgoing[node.id]:
                 add_error("Output 节点不能再向外连线。", edge_id=edge_id)
-        if node.type != "output" and not outgoing.get(node.id):
+        if node.type not in CONFIG_NODE_TYPES and node.type != "output" and not outgoing.get(node.id):
             add_warning(f"{_node_name(node)} 没有输出连线，不会影响最终结果。", node_id=node.id)
 
     # ---- Topological sort ------------------------------------------------------
@@ -369,8 +390,134 @@ def infer_graph(graph: GraphDocument) -> dict[str, Any]:
                 }
                 result["parameterCount"] = params_count
                 total_parameters += params_count
-            elif node.type == "relu":
+            elif node.type in {"relu", "gelu", "silu", "tanh", "sigmoid"}:
                 output_shape = list(input_shapes[0])
+            elif node.type == "swiglu":
+                in_features = require_int(
+                    node.data.params, "in_features", default=16, minimum=1, maximum=1_000_000
+                )
+                hidden_features = require_int(
+                    node.data.params, "hidden_features", default=32, minimum=1, maximum=1_000_000
+                )
+                out_features = require_int(
+                    node.data.params, "out_features", default=16, minimum=1, maximum=1_000_000
+                )
+                if not input_shapes:
+                    raise ParamError("SwiGLU 缺少输入。")
+                shape = input_shapes[0]
+                if len(shape) < 2 or shape[-1] != in_features:
+                    raise ParamError(
+                        f"SwiGLU 的 in_features={in_features}，但输入形状是 {shape}，"
+                        "最后一维必须等于 in_features。"
+                    )
+                output_shape = [*shape[:-1], out_features]
+                params_count = in_features * hidden_features * 2 + hidden_features * out_features
+                node_params[node_id] = {
+                    "in_features": in_features,
+                    "hidden_features": hidden_features,
+                    "out_features": out_features,
+                }
+                result["parameterCount"] = params_count
+                total_parameters += params_count
+            elif node.type in {"attention", "encoder", "decoder"}:
+                embed_dim = require_int(
+                    node.data.params, "embed_dim", default=8, minimum=1, maximum=4096
+                )
+                num_heads = require_int(
+                    node.data.params, "num_heads", default=2, minimum=1, maximum=128
+                )
+                dropout = require_float(
+                    node.data.params, "dropout", default=0.0, minimum=0.0, maximum=0.9
+                )
+                if embed_dim % num_heads != 0:
+                    raise ParamError(
+                        f"Transformer 的 embed_dim={embed_dim} 必须能被 num_heads={num_heads} 整除。"
+                    )
+                if node.type == "decoder":
+                    if len(input_shapes) != 2:
+                        raise ParamError("Decoder 需要 tgt 和 memory 两个有效输入。")
+                    for label, shape in zip(("tgt", "memory"), input_shapes):
+                        if len(shape) != 3 or shape[-1] != embed_dim:
+                            raise ParamError(
+                                f"Decoder 的 {label} 输入必须是 [batch, seq, {embed_dim}]，当前是 {shape}。"
+                            )
+                    output_shape = list(input_shapes[0])
+                    ff_dim = require_int(
+                        node.data.params, "ff_dim", default=16, minimum=1, maximum=1_000_000
+                    )
+                    params_count = 8 * embed_dim * embed_dim + 2 * embed_dim * ff_dim + 24 * embed_dim + ff_dim
+                else:
+                    if not input_shapes:
+                        raise ParamError(f"{node.type} 缺少输入。")
+                    shape = input_shapes[0]
+                    if len(shape) != 3 or shape[-1] != embed_dim:
+                        raise ParamError(
+                            f"{node.type} 需要 3D 输入 [batch, seq, {embed_dim}]，当前是 {shape}。"
+                        )
+                    output_shape = list(shape)
+                    if node.type == "attention":
+                        params_count = 4 * embed_dim * embed_dim + 4 * embed_dim
+                    else:
+                        ff_dim = require_int(
+                            node.data.params, "ff_dim", default=16, minimum=1, maximum=1_000_000
+                        )
+                        params_count = 4 * embed_dim * embed_dim + 2 * embed_dim * ff_dim + 8 * embed_dim + ff_dim
+                causal = str(node.data.params.get("causal", "false")).lower() in {"true", "1", "yes"}
+                node_params[node_id] = {
+                    "embed_dim": embed_dim,
+                    "num_heads": num_heads,
+                    "dropout": dropout,
+                    "causal": causal,
+                }
+                if node.type in {"encoder", "decoder"}:
+                    node_params[node_id]["ff_dim"] = require_int(
+                        node.data.params, "ff_dim", default=16, minimum=1, maximum=1_000_000
+                    )
+                result["parameterCount"] = params_count
+                total_parameters += params_count
+            elif node.type == "positional_encoding":
+                max_seq_len = require_int(
+                    node.data.params, "max_seq_len", default=32, minimum=1, maximum=100000
+                )
+                embed_dim = require_int(
+                    node.data.params, "embed_dim", default=16, minimum=1, maximum=1000000
+                )
+                if not input_shapes:
+                    raise ParamError("位置编码缺少输入。")
+                shape = input_shapes[0]
+                if len(shape) != 3 or shape[-1] != embed_dim:
+                    raise ParamError(
+                        f"位置编码需要 [batch, seq, {embed_dim}] 输入，当前是 {shape}。"
+                    )
+                if shape[1] > max_seq_len:
+                    raise ParamError(
+                        f"序列长度 {shape[1]} 超过位置编码最大长度 max_seq_len={max_seq_len}。"
+                    )
+                output_shape = list(shape)
+                params_count = max_seq_len * embed_dim
+                node_params[node_id] = {
+                    "max_seq_len": max_seq_len,
+                    "embed_dim": embed_dim,
+                }
+                result["parameterCount"] = params_count
+                total_parameters += params_count
+            elif node.type == "layer_norm":
+                normalized_shape = require_int(
+                    node.data.params, "normalized_shape", default=16, minimum=1, maximum=1000000
+                )
+                if not input_shapes:
+                    raise ParamError("LayerNorm 缺少输入。")
+                shape = input_shapes[0]
+                if len(shape) < 2 or shape[-1] != normalized_shape:
+                    raise ParamError(
+                        f"LayerNorm 的 normalized_shape={normalized_shape}，但输入最后一维是 "
+                        f"{shape[-1] if shape else '—'}。"
+                    )
+                output_shape = list(shape)
+                params_count = 2 * normalized_shape
+                node_params[node_id] = {"normalized_shape": normalized_shape}
+                result["parameterCount"] = params_count
+                total_parameters += params_count
             elif node.type == "flatten":
                 if not input_shapes:
                     raise ParamError("Flatten 缺少输入。")
@@ -390,6 +537,26 @@ def infer_graph(graph: GraphDocument) -> dict[str, Any]:
                 output_shape = list(input_shapes[0])
             elif node.type == "output":
                 output_shape = list(input_shapes[0])
+            elif node.type == "loss":
+                loss_type = str(node.data.params.get("loss_type", "auto"))
+                if loss_type not in {"auto", "cross_entropy", "mse", "l1", "huber", "next_token"}:
+                    raise ParamError("不支持的 Loss 类型。")
+                require_float(
+                    node.data.params, "huber_delta", default=1.0, minimum=0.0001, maximum=1000.0
+                )
+                output_shape = None
+            elif node.type == "optimizer":
+                optimizer_type = str(node.data.params.get("optimizer_type", "adam"))
+                if optimizer_type not in {"adam", "adamw", "sgd", "rmsprop"}:
+                    raise ParamError("不支持的 Optimizer 类型。")
+                require_float(
+                    node.data.params, "learning_rate", default=0.05, minimum=0.000001, maximum=1.0
+                )
+                require_float(node.data.params, "momentum", default=0.9, minimum=0.0, maximum=0.999)
+                require_float(
+                    node.data.params, "weight_decay", default=0.0, minimum=0.0, maximum=1.0
+                )
+                output_shape = None
             else:
                 raise ParamError(f"暂不支持节点类型 {node.type}。")
 
@@ -419,7 +586,7 @@ def infer_graph(graph: GraphDocument) -> dict[str, Any]:
             reachable.add(current)
             stack.extend(incoming_by_target.get(current, []))
         for node in graph.nodes:
-            if node.id not in reachable:
+            if node.id not in reachable and node.type not in CONFIG_NODE_TYPES:
                 add_warning(
                     f"{_node_name(node)} 不在通往 Output 的路径上，不会参与前向传播。",
                     node_id=node.id,
@@ -460,7 +627,7 @@ def _result(
 
 def build_node_config(
     graph: GraphDocument, inference: dict[str, Any]
-) -> tuple[list[str], dict[str, dict[str, int]]]:
+) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Return the validated topological order and parsed PyTorch parameters."""
     if not inference["valid"]:
         raise ValueError("计算图无效，无法构建模型。")
@@ -478,5 +645,29 @@ def build_node_config(
                 "kernel_size": int(node.data.params.get("kernel_size", 3)),
                 "stride": int(node.data.params.get("stride", 1)),
                 "padding": int(node.data.params.get("padding", 0)),
+            }
+        elif node.type == "swiglu":
+            params[node.id] = {
+                "in_features": int(node.data.params.get("in_features", 16)),
+                "hidden_features": int(node.data.params.get("hidden_features", 32)),
+                "out_features": int(node.data.params.get("out_features", 16)),
+            }
+        elif node.type in {"attention", "encoder", "decoder"}:
+            params[node.id] = {
+                "embed_dim": int(node.data.params.get("embed_dim", 8)),
+                "num_heads": int(node.data.params.get("num_heads", 2)),
+                "dropout": float(node.data.params.get("dropout", 0.0)),
+                "causal": str(node.data.params.get("causal", "false")).lower() in {"true", "1", "yes"},
+            }
+            if node.type in {"encoder", "decoder"}:
+                params[node.id]["ff_dim"] = int(node.data.params.get("ff_dim", 16))
+        elif node.type == "positional_encoding":
+            params[node.id] = {
+                "max_seq_len": int(node.data.params.get("max_seq_len", 32)),
+                "embed_dim": int(node.data.params.get("embed_dim", 16)),
+            }
+        elif node.type == "layer_norm":
+            params[node.id] = {
+                "normalized_shape": int(node.data.params.get("normalized_shape", 16)),
             }
     return inference["topologicalOrder"], params

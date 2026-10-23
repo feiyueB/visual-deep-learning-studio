@@ -133,3 +133,133 @@ test('实时可视化：CPU 训练、Loss/Accuracy 曲线和梯度图像新标�
   await expect(page.locator('.viz-progress-top')).toContainText('6 / 6')
   await page.screenshot({ path: 'test-results/visualization-ui.png', fullPage: true })
 })
+
+test('Transformer Encoder 示例、Loss/Optimizer 配置与实时训练', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept())
+  await page.goto('/')
+  await page.locator('.template-select').selectOption('sequence-encoder')
+  await expect(page.locator('.module-node')).toHaveCount(10)
+  await expect(page.locator('.canvas-status.ok')).toContainText('计算图合法', { timeout: 15_000 })
+  await expect(page.locator('.palette-item').filter({ hasText: 'Encoder' })).toBeVisible()
+
+  await page.locator('input[accept=".csv,.npy"]').setInputFiles(path.join(samples, 'sequence_signals.csv'))
+  await expect(page.locator('.current-data-item')).toContainText('[120, 8, 4]')
+  await page.getByRole('button', { name: '数据', exact: true }).click()
+  await expect(page.locator('.data-workspace')).toContainText('pattern')
+  await page.getByRole('button', { name: '模型', exact: true }).click()
+
+  await page.locator('.run-button').click()
+  await expect(page.locator('.run-result.success')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.run-result.success')).toContainText('[120, 8, 4]')
+  await expect(page.locator('.run-result.success')).toContainText('[120, 2]')
+
+  await page.locator('.visualize-toggle-row input').check()
+  await page.locator('.visualization-options input').fill('4')
+  await page.getByRole('button', { name: /训练并可视化/ }).click()
+  await expect(page.locator('.visualization-status.completed')).toContainText('训练完成', { timeout: 60_000 })
+  await expect(page.locator('.viz-start-grid')).toContainText('CrossEntropyLoss')
+  await expect(page.locator('.viz-start-grid')).toContainText('AdamW')
+  expect(await page.locator('.gradient-card').count()).toBeGreaterThanOrEqual(8)
+  await page.screenshot({ path: 'test-results/transformer-visualization.png', fullPage: true })
+})
+
+test('封装模型并一键在新标签页复用', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept())
+  await page.goto('/')
+  await page.locator('.template-select').selectOption('attention-package')
+  await expect(page.locator('.canvas-status.ok')).toContainText('计算图合法', { timeout: 15_000 })
+  await expect(page.locator('.module-node').filter({ hasText: 'Attention' })).toBeVisible()
+  const name = `封装模型 ${Date.now()}`
+  await page.locator('.workspace-toolbar').getByRole('button', { name: '封装模型' }).click()
+  await page.locator('.modal-card input').first().fill(name)
+  await page.locator('.modal-card textarea').fill('E2E 可复用模型')
+  await page.locator('.modal-card').getByRole('button', { name: '封装模型' }).click()
+  await expect(page.locator('.toast.success').filter({ hasText: '已封装' })).toBeVisible()
+
+  const customItem = page.locator('.custom-model-item').filter({ hasText: name })
+  await expect(customItem).toBeVisible({ timeout: 15_000 })
+  await customItem.click()
+  await expect(page.locator('.workspace-tab')).toHaveCount(2)
+  await expect(page.locator('.tab-panel.active .model-name-field input')).toHaveValue(name)
+  await expect(page.locator('.tab-panel.active .module-node')).toHaveCount(9)
+})
+
+test('左侧库拖拽：模块排序、数据跨目录移动、库顺序与持久化', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.canvas-status.ok')).toContainText('计算图合法', { timeout: 15_000 })
+
+  const basicFolder = page.locator('.tree-folder').filter({ hasText: '基础' }).first()
+  const basicItems = basicFolder.locator('.palette-item')
+  await expect(basicItems.first()).toContainText('Input')
+  await basicItems.filter({ hasText: 'Linear' }).dragTo(basicItems.filter({ hasText: 'Input' }))
+  await expect(basicItems.first()).toContainText('Linear')
+  await page.waitForTimeout(500)
+
+  // 将 Iris 移到合成回归示例之前。
+  const irisItem = page.locator('.data-library-item').filter({ hasText: 'Iris 鸢尾花' })
+  const regressionItem = page.locator('.data-library-item').filter({ hasText: '合成回归' })
+  await irisItem.scrollIntoViewIfNeeded()
+  await regressionItem.scrollIntoViewIfNeeded()
+  await irisItem.dragTo(regressionItem)
+  await page.waitForTimeout(500)
+  const regressionFolder = page.locator('.tree-folder').filter({ hasText: '回归任务' }).first()
+  await expect(regressionFolder).toContainText('Iris 鸢尾花')
+  await expect(regressionFolder).toContainText('合成回归')
+
+  // Drag the whole module library below the data library.
+  const moduleGrip = page.locator('.library-root').filter({ hasText: '模块库' }).locator('.library-drag-grip')
+  const dataRoot = page.locator('.library-root').filter({ hasText: '数据库' })
+  await moduleGrip.dragTo(dataRoot)
+  await page.waitForTimeout(300)
+  const positions = await page.locator('.library-root').evaluateAll((elements) =>
+    elements.map((element) => ({
+      name: element.querySelector('strong')?.textContent ?? '',
+      top: element.getBoundingClientRect().top,
+    })),
+  )
+  const dataPosition = positions.find((item) => item.name === '数据库')?.top ?? 0
+  const modulePosition = positions.find((item) => item.name === '模块库')?.top ?? 0
+  expect(dataPosition).toBeLessThan(modulePosition)
+
+  // Layout is persisted in localStorage and restored after reload.
+  await page.reload()
+  await page.locator('.canvas-status.ok').waitFor({ timeout: 15_000 })
+  const restoredBasic = page.locator('.tree-folder').filter({ hasText: '基础' }).first().locator('.palette-item')
+  await expect(restoredBasic.first()).toContainText('Linear')
+  const restoredPositions = await page.locator('.library-root').evaluateAll((elements) =>
+    elements.map((element) => ({
+      name: element.querySelector('strong')?.textContent ?? '',
+      top: element.getBoundingClientRect().top,
+    })),
+  )
+  expect((restoredPositions.find((item) => item.name === '数据库')?.top ?? 0)).toBeLessThan(
+    (restoredPositions.find((item) => item.name === '模块库')?.top ?? 0),
+  )
+})
+
+test('Nano-GPT：位置编码、因果 Attention、next-token 推理与训练可视化', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept())
+  await page.goto('/')
+  await page.locator('.template-select').selectOption('nanogpt')
+  await expect(page.locator('.module-node')).toHaveCount(20)
+  await expect(page.locator('.canvas-status.ok')).toContainText('计算图合法', { timeout: 15_000 })
+  await expect(page.locator('.module-node').filter({ hasText: 'PosEncoding' })).toBeVisible()
+  await expect(page.locator('.module-node').filter({ hasText: 'Causal Attention' }).first()).toBeVisible()
+
+  await page.locator('input[accept=".csv,.npy"]').setInputFiles(path.join(samples, 'nanogpt_tokens.csv'))
+  await expect(page.locator('.current-data-item')).toContainText('[32, 8, 16]')
+  await page.locator('.run-button').click()
+  await expect(page.locator('.run-result.success')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('.run-result.success')).toContainText('[32, 8, 16]')
+  await expect(page.locator('.run-result.success')).toContainText('下一 Token 预测（16 词表）')
+
+  await page.locator('.visualize-toggle-row input').check()
+  await page.locator('.visualization-options input').fill('3')
+  await page.getByRole('button', { name: /训练并可视化/ }).click()
+  await expect(page.locator('.visualization-status.completed')).toContainText('训练完成', { timeout: 60_000 })
+  await expect(page.locator('.viz-start-grid')).toContainText('CrossEntropyLoss (next token)')
+  await expect(page.locator('.viz-start-grid')).toContainText('AdamW')
+  await expect(page.locator('.viz-metric-card.score')).toContainText('Token Accuracy')
+  expect(await page.locator('.gradient-card').count()).toBeGreaterThanOrEqual(8)
+  await page.screenshot({ path: 'test-results/nanogpt-ui.png', fullPage: true })
+})

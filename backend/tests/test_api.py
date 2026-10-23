@@ -10,12 +10,15 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
+import torch
 
 from fastapi.testclient import TestClient
 
-from app import storage
+from app import custom_store, storage
 from app.exporter import export_pytorch_code
 from app.main import app
+from app.runtime import resolve_device
 from app.schemas import GraphDocument
 
 
@@ -439,12 +442,18 @@ def test_compute_device_reports_local_cpu() -> None:
     cpu = next(device for device in payload["devices"] if device["id"] == "cpu")
     assert cpu["available"] is True
     assert "CPU" in cpu["label"]
+    assert any(device["id"].startswith("cuda") for device in payload["devices"])
 
 
 def test_streaming_visualization_returns_real_metrics_and_gradients() -> None:
     uploaded = upload_sample("iris.csv", "[4]")
+    config_graph = json.loads(json.dumps(iris_graph()))
+    config_graph["nodes"].extend([
+        node("loss", "loss", {"loss_type": "cross_entropy", "huber_delta": 1}),
+        node("opt", "optimizer", {"optimizer_type": "adamw", "learning_rate": 0.03, "momentum": 0.9, "weight_decay": 0.01}),
+    ])
     request_payload = {
-        **iris_graph(),
+        **config_graph,
         "data_id": uploaded["dataId"],
         "epochs": 4,
         "learning_rate": 0.05,
@@ -464,6 +473,9 @@ def test_streaming_visualization_returns_real_metrics_and_gradients() -> None:
     assert events[0]["type"] == "start"
     assert events[0]["device"] == "cpu"
     assert events[0]["batchSize"] == 150
+    assert events[0]["lossName"] == "CrossEntropyLoss"
+    assert events[0]["optimizerName"] == "AdamW"
+    assert events[0]["learningRate"] == 0.03
     epoch_events = [event for event in events if event["type"] == "epoch"]
     assert len(epoch_events) == 4
     assert events[-1]["type"] == "done"
@@ -473,3 +485,235 @@ def test_streaming_visualization_returns_real_metrics_and_gradients() -> None:
         assert event["gradients"]
         assert event["gradients"][0]["image"].startswith("data:image/png;base64,")
         assert event["gradients"][0]["norm"] >= 0
+
+
+def test_custom_model_encapsulation_list_and_reload(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(custom_store, "CUSTOM_DIR", tmp_path / "custom_models")
+    response = client.post(
+        "/api/custom-models",
+        json={
+            "name": "Iris 封装基线",
+            "description": "可复用分类模型",
+            "graph": iris_graph(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["nodeCount"] == 5
+    assert saved["inputShape"] == [1, 4]
+    assert saved["outputShape"] == [1, 3]
+
+    listed = client.get("/api/custom-models")
+    assert listed.status_code == 200
+    assert any(item["id"] == saved["id"] for item in listed.json())
+
+    loaded = client.get(f"/api/custom-models/{saved['id']}")
+    assert loaded.status_code == 200
+    payload = loaded.json()
+    assert payload["name"] == "Iris 封装基线"
+    assert [node["id"] for node in payload["graph"]["nodes"]] == [node["id"] for node in iris_graph()["nodes"]]
+
+
+def sequence_graphs() -> tuple[dict, dict]:
+    encoder = {
+        "version": 1,
+        "name": "sequence-encoder",
+        "nodes": [
+            node("input", "input", {"shape": "8,4"}),
+            node("proj", "linear", {"in_features": 4, "out_features": 8}),
+            node("gelu", "gelu", {}),
+            node("enc", "encoder", {"embed_dim": 8, "num_heads": 2, "ff_dim": 16, "dropout": 0}),
+            node("att", "attention", {"embed_dim": 8, "num_heads": 2, "dropout": 0}),
+            node("flat", "flatten", {}),
+            node("head", "linear", {"in_features": 64, "out_features": 2}),
+            node("output", "output", {}),
+            node("loss", "loss", {"loss_type": "cross_entropy", "huber_delta": 1}),
+            node("opt", "optimizer", {"optimizer_type": "adamw", "learning_rate": 0.03, "momentum": 0.9, "weight_decay": 0.01}),
+        ],
+        "edges": [
+            edge("e1", "input", "proj"),
+            edge("e2", "proj", "gelu"),
+            edge("e3", "gelu", "enc"),
+            edge("e4", "enc", "att"),
+            edge("e5", "att", "flat"),
+            edge("e6", "flat", "head"),
+            edge("e7", "head", "output"),
+        ],
+    }
+    decoder_edges = [
+        edge("e1", "input", "tgt"),
+        edge("e2", "input", "memory"),
+        edge("e3", "memory", "gelu"),
+        edge("e4", "tgt", "decoder", "tgt"),
+        edge("e5", "gelu", "decoder", "memory"),
+        edge("e6", "decoder", "flat"),
+        edge("e7", "flat", "head"),
+        edge("e8", "head", "output"),
+    ]
+    decoder = {
+        "version": 1,
+        "name": "sequence-decoder",
+        "nodes": [
+            node("input", "input", {"shape": "8,4"}),
+            node("tgt", "linear", {"in_features": 4, "out_features": 8}),
+            node("memory", "linear", {"in_features": 4, "out_features": 8}),
+            node("gelu", "gelu", {}),
+            node("decoder", "decoder", {"embed_dim": 8, "num_heads": 2, "ff_dim": 16, "dropout": 0}),
+            node("flat", "flatten", {}),
+            node("head", "linear", {"in_features": 64, "out_features": 2}),
+            node("output", "output", {}),
+            node("loss", "loss", {"loss_type": "cross_entropy", "huber_delta": 1}),
+            node("opt", "optimizer", {"optimizer_type": "adam", "learning_rate": 0.03, "momentum": 0.9, "weight_decay": 0}),
+        ],
+        "edges": decoder_edges,
+    }
+    return encoder, decoder
+
+
+def test_transformer_encoder_and_decoder_real_forward() -> None:
+    uploaded = upload_sample("sequence_signals.csv", "[8,4]")
+    try:
+        encoder, decoder = sequence_graphs()
+        for graph, expected in [(encoder, [120, 2]), (decoder, [120, 2])]:
+            inferred = client.post("/api/infer", json=graph).json()
+            assert inferred["valid"] is True, inferred["errors"]
+            result = client.post("/api/run", json={**graph, "data_id": uploaded["dataId"]}).json()
+            assert result["success"] is True, result
+            assert result["outputShape"] == expected
+            assert result["inputSource"] == "imported"
+            assert result["task"]["classNames"] == ["sine", "square"]
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")
+
+
+def test_swiglu_activation_real_forward() -> None:
+    uploaded = upload_sample("iris.csv", "[4]")
+    graph = {
+        "version": 1,
+        "name": "swiglu",
+        "nodes": [
+            node("input", "input", {"shape": "4"}),
+            node("linear1", "linear", {"in_features": 4, "out_features": 16}),
+            node("gelu", "gelu", {}),
+            node("swiglu", "swiglu", {"in_features": 16, "hidden_features": 32, "out_features": 16}),
+            node("head", "linear", {"in_features": 16, "out_features": 3}),
+            node("output", "output", {}),
+        ],
+        "edges": [
+            edge("e1", "input", "linear1"),
+            edge("e2", "linear1", "gelu"),
+            edge("e3", "gelu", "swiglu"),
+            edge("e4", "swiglu", "head"),
+            edge("e5", "head", "output"),
+        ],
+    }
+    try:
+        inferred = client.post("/api/infer", json=graph).json()
+        assert inferred["valid"] is True, inferred["errors"]
+        result = client.post("/api/run", json={**graph, "data_id": uploaded["dataId"]}).json()
+        assert result["success"] is True, result
+        assert result["outputShape"] == [150, 3]
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")
+
+
+def test_transformer_export_code_runs_standalone(tmp_path) -> None:
+    encoder, _ = sequence_graphs()
+    # Config nodes are harmless for exported inference code.
+    graph = GraphDocument.model_validate(encoder)
+    code = export_pytorch_code(graph, model_name="TransformerCheck")
+    assert "nn.TransformerEncoderLayer" in code
+    assert "nn.MultiheadAttention" in code
+    assert "F.gelu" in code
+    output_file = tmp_path / "transformer_check.py"
+    output_file.write_text(code, encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(output_file)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert "输出形状: (1, 2)" in completed.stdout
+
+
+def test_cuda_selection_path_is_safe_when_unavailable() -> None:
+    assert resolve_device("cpu").type == "cpu"
+    if torch.cuda.is_available():
+        assert resolve_device("cuda:0").type == "cuda"
+    else:
+        with pytest.raises(ValueError, match="CUDA"):
+            resolve_device("cuda")
+        with pytest.raises(ValueError, match="CUDA"):
+            resolve_device("cuda:0")
+
+
+def nano_gpt_graph() -> dict:
+    return {
+        "version": 1,
+        "name": "nanogpt-mini",
+        "nodes": [
+            node("input", "input", {"shape": "8,16"}),
+            node("token", "linear", {"in_features": 16, "out_features": 16}),
+            node("pos", "positional_encoding", {"max_seq_len": 16, "embed_dim": 16}),
+            node("add0", "add", {}),
+            node("ln", "layer_norm", {"normalized_shape": 16}),
+            node("attn", "attention", {"embed_dim": 16, "num_heads": 4, "dropout": 0, "causal": "true"}),
+            node("add1", "add", {}),
+            node("swi", "swiglu", {"in_features": 16, "hidden_features": 32, "out_features": 16}),
+            node("add2", "add", {}),
+            node("head", "linear", {"in_features": 16, "out_features": 16}),
+            node("output", "output", {}),
+            node("loss", "loss", {"loss_type": "next_token", "huber_delta": 1}),
+            node("opt", "optimizer", {"optimizer_type": "adamw", "learning_rate": 0.01, "momentum": 0.9, "weight_decay": 0.01}),
+        ],
+        "edges": [
+            edge("e1", "input", "token"),
+            edge("e2", "token", "pos"),
+            edge("e3", "token", "add0", "a"),
+            edge("e4", "pos", "add0", "b"),
+            edge("e5", "add0", "ln"),
+            edge("e6", "ln", "attn"),
+            edge("e7", "add0", "add1", "a"),
+            edge("e8", "attn", "add1", "b"),
+            edge("e9", "add1", "swi"),
+            edge("e10", "add1", "add2", "a"),
+            edge("e11", "swi", "add2", "b"),
+            edge("e12", "add2", "head"),
+            edge("e13", "head", "output"),
+        ],
+    }
+
+
+def test_nanogpt_inference_and_next_token_training_stream() -> None:
+    uploaded = upload_sample("nanogpt_tokens.csv", "[8,16]")
+    graph = nano_gpt_graph()
+    try:
+        inferred = client.post("/api/infer", json=graph).json()
+        assert inferred["valid"] is True, inferred["errors"]
+        assert inferred["nodes"]["attn"]["outputShape"] == [1, 8, 16]
+        assert inferred["nodes"]["pos"]["outputShape"] == [1, 8, 16]
+
+        result = client.post("/api/run", json={**graph, "data_id": uploaded["dataId"]}).json()
+        assert result["success"] is True, result
+        assert result["outputShape"] == [32, 8, 16]
+        assert result["task"]["type"] == "language_model"
+
+        events: list[dict] = []
+        with client.stream(
+            "POST",
+            "/api/visualize/stream",
+            json={**graph, "data_id": uploaded["dataId"], "epochs": 2, "learning_rate": 0.05, "compute_device": "cpu"},
+        ) as response:
+            assert response.status_code == 200
+            for line in response.iter_lines():
+                if line.strip():
+                    events.append(json.loads(line))
+        assert events[0]["taskType"] == "language_model"
+        assert events[0]["lossName"] == "CrossEntropyLoss (next token)"
+        assert events[0]["optimizerName"] == "AdamW"
+        assert len([event for event in events if event["type"] == "epoch"]) == 2
+        assert any(event["gradients"] for event in events if event["type"] == "epoch")
+        assert events[-1]["type"] == "done"
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")

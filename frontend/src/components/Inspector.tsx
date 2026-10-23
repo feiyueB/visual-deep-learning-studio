@@ -144,7 +144,16 @@ function ParamField({
         {param.label}
         <code>{param.name}</code>
       </span>
-      {param.type === 'string' ? (
+      {param.type === 'select' ? (
+        <select
+          value={String(value ?? param.default)}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {param.options?.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      ) : param.type === 'string' ? (
         <input
           type="text"
           value={value ?? ''}
@@ -157,6 +166,7 @@ function ParamField({
           value={value ?? ''}
           min={param.min}
           max={param.max}
+          step="any"
           onChange={(event) => {
             const raw = event.target.value
             onChange(raw === '' ? '' : Number(raw))

@@ -8,9 +8,16 @@
 
 - **多标签页工作台**：每个模型标签页独立保存计算图、数据、运行结果和选择状态；可以新建多个模型标签页。
 - **统一资源库**：模块库和数据库位于同一列，模块类别、示例数据类别和上传区域都可以展开/折叠。
+- **文件管理器式拖拽**：可以拖动模块项/数据项重新排序，也可以把数据项拖到其他子目录；拖动两个库的把手可以调整“模块库/数据库”的上下顺序，布局持久化到 localStorage。
 - **模型 / 数据双视图**：每个模型标签页可以在 React Flow 画布和数据表格/图片预览之间切换。
 - **React Flow 图形编辑器**：拖拽添加、节点移动、端口连线、删除节点/连线、缩放和平移。
-- **模块库**：Input、Linear、Conv2D、ReLU、Flatten、Add、Output。
+- **模块库（19 个模块）**：
+  - 基础：Input、Linear、Flatten、Output
+  - 视觉：Conv2D
+  - 激活：ReLU、GELU、SiLU、Tanh、Sigmoid、SwiGLU
+  - Transformer：Attention（可选因果掩码）、Encoder、Decoder、PosEncoding、LayerNorm
+  - 训练配置：Loss、Optimizer
+  - 组合：Add
 - **后端形状推断**：自动计算每个节点输入/输出形状，按 PyTorch 规则检查 Linear、Conv2D、Add 等模块。
 - **中文错误解释**：例如把 784 维向量接到 Conv2D 时，会明确指出需要 `[batch, C, H, W]` 4D 输入，而不是只报 Python traceback。
 - **真实 PyTorch 执行**：后端用结构化计算图动态组装真实 `torch.nn.Module`，在独立子进程中运行 `forward`。不是静态演示、没有写死结果。
@@ -18,11 +25,14 @@
 - **Linear 数据导入**：支持 `.csv` 和 `.npy`，支持多样本 batch、自动识别表头与标签列。
 - **Conv2D 图片导入**：支持 PNG/JPEG/WebP/BMP，按 Input 节点的 `[C,H,W]` 自动灰度/RGB 转换、缩放和归一化。
 - **数据预览**：上传后显示文件名、数据形状、单样本形状、batch、标签、数值表格、标签预览和图片缩略图。
-- **真实任务示例**：Iris 三分类、合成回归、真实手写数字图片分类；示例数据随项目提供。
+- **真实任务示例**：Iris 三分类、合成回归、手写数字图片分类、序列信号分类、Transformer Encoder、Transformer Decoder、Attention 封装示例、Nano-GPT 字符语言模型；示例数据随项目提供。
+- **模型封装与复用**：当前已验证模型可保存为“我的封装”模型卡片，点击一次即在新标签页打开完整模型图；数据保持独立。左侧提供 Attention 小模型作为封装示例。
+- **Nano-GPT 示例**：one-hot token → 可学习位置编码 → 两层因果 Attention + LayerNorm + SwiGLU 残差块 → LM Head；支持真实 next-token 前向与流式训练可视化。
 - **运行结果面板**：显示输入/输出形状、batch、参数量、设备、前向耗时、数据来源、分类/回归预测预览和输出统计。
 - **导入数据标识**：使用上传数据运行时明确显示“当前使用的是导入数据。”。
-- **实时训练可视化**：可选择在 Run 时新建可视化标签页，实时显示每个 epoch 的 Loss、Accuracy（分类）或 R²/MAE（回归），以及真实反向传播得到的权重梯度热力图、梯度范数和历史快照。
-- **计算设备选择**：当前支持本地 CPU（PyTorch/OpenMP）；CUDA 设备入口已预留并会在不可用时显示禁用状态。
+- **实时训练可视化**：可选择在 Run 时新建可视化标签页，实时显示每个 epoch 的 Loss、Accuracy（分类/next-token）或 R²/MAE（回归），以及真实反向传播得到的权重梯度热力图、梯度范数和历史快照。
+- **Loss / Optimizer 配置节点**：CrossEntropy、MSE、L1、Huber、Next Token；Adam、AdamW、SGD、RMSprop。训练会读取图中的配置节点。
+- **计算设备选择**：自动探测本机 CPU/CUDA。检测到 CUDA 时可选具体 GPU（如 `cuda:0`），普通推理和训练都会在所选设备上执行；不可用时明确禁用。当前开发机为 CPU 环境，CUDA 代码路径已实现但未在真实 GPU 上验证。
 - **保存/重新打开**：模型图保存到服务端 `data/models/`，可从“打开”列表重新加载；数据与模型分开保存。
 - **PyTorch 代码导出**：生成可独立运行的 `.py` 文件，同时写入 `data/exports/` 并提供下载。
 - **内置中文字体子集**：不依赖用户系统是否安装中文字体。
@@ -47,6 +57,8 @@
 │   │   ├── module_registry.py   # 模块定义/参数元数据/端口规则
 │   │   ├── graph_engine.py      # 图校验与 Tensor 形状推断
 │   │   ├── runtime.py           # 动态组装 nn.Module + 真实 forward
+│   │   ├── compute.py          # 本地 CPU/CUDA 设备探测
+│   │   ├── custom_store.py     # 封装模型保存/列表/一键加载
 │   │   ├── data_store.py        # CSV/NPY/图片解析、形状校验与上传数据存储
 │   │   ├── training.py          # 真实训练、指标与梯度热力图生成
 │   │   ├── training_worker.py   # 流式训练子进程
@@ -59,7 +71,6 @@
 │   └── tests/test_api.py        # 后端/运行/保存导出测试
 ├── frontend/
 │   ├── src/
-│   │   ├── App.tsx              # 编辑器主界面与 API 交互
 │   │   ├── components/          # 统一资源库、数据视图、可视化仪表盘、节点、检查器、运行面板、弹窗
 │   │   ├── ModelWorkspace.tsx   # 单个模型标签页的完整工作区
 │   │   ├── App.tsx              # 多标签页管理
@@ -171,7 +182,7 @@ cd backend
 ../.venv/bin/python -m pytest -q tests/test_api.py
 ```
 
-实际结果：**15 passed**。覆盖：
+实际结果：**21 passed**。覆盖：
 
 - PyTorch 版本健康检查
 - Linear 分类网络形状推断与真实前向传播
@@ -185,8 +196,12 @@ cd backend
 - 非法 Conv2D 连接的中文错误解释
 - 模型保存、列表、重新加载
 - 导出代码内容检查与独立执行
-- CPU 计算设备元数据
+- CPU/CUDA 设备元数据与 CUDA 不可用时的安全回退
 - NDJSON 流式训练事件、真实 loss/accuracy 和梯度图片
+- 封装模型的保存、列表与重新加载
+- Transformer Encoder / Decoder、因果 Attention、PosEncoding、LayerNorm、SwiGLU 的真实前向
+- 自定义 Loss（CrossEntropy/AdamW）训练配置
+- Transformer 导出代码独立运行
 
 前端：
 
@@ -196,7 +211,7 @@ npm run build
 npx playwright test
 ```
 
-实际结果：**4 passed**。浏览器完整流程覆盖：
+实际结果：**8 passed**。浏览器完整流程覆盖：
 
 - Iris CSV 通过真实文件选择框上传，显示 `[150,4]` 和数据表预览
 - Run 显示“当前使用的是导入数据。”和 `[150,3]` 分类输出
@@ -208,6 +223,10 @@ npx playwright test
 - 当前标签页内切换模型/数据视图
 - 导出代码弹窗显示生成的 `nn.Linear(...)` 内容
 - 勾选实时可视化后自动新建标签页，显示 Loss/Accuracy 曲线和梯度图像
+- Transformer Encoder 示例、Loss/Optimizer 配置与梯度图像
+- Attention 模型封装后从“我的封装”一键在新标签页复用
+- 模块项重排、数据项跨目录移动、模块库/数据库排序及刷新后持久化
+- Nano-GPT 20 节点示例的 next-token 推理、Token Accuracy 和真实梯度图
 
 > 如果全新环境运行 Playwright，需要先执行 `npx playwright install chromium`。Linux 上若缺少浏览器系统库，需要安装 Playwright 对应的系统依赖。当前开发环境已用项目内本地库完成过真实浏览器验证。
 
@@ -216,7 +235,10 @@ npx playwright test
 - `GET /api/health`：后端与 PyTorch 状态
 - `GET /api/modules`：模块注册表元数据
 - `POST /api/infer`：图校验与形状推断
-- `GET /api/compute`：返回可用计算设备和并行后端元数据
+- `GET /api/compute`：返回可用 CPU/CUDA 设备和并行后端元数据
+- `POST /api/custom-models`：把一个已验证模型图封装为可复用模型
+- `GET /api/custom-models`：封装模型列表
+- `GET /api/custom-models/{id}`：加载封装模型
 - `POST /api/data/upload`：上传并解析 CSV/NPY/图片，返回数据 ID、形状与预览
 - `DELETE /api/data/{id}`：删除上传数据
 - `POST /api/run`：真实 PyTorch 前向传播；可选传 `data_id` 和 `compute_device`
@@ -230,23 +252,31 @@ npx playwright test
 
 可视化不是静态示意图，训练在独立 Python 子进程中执行真实 PyTorch 反向传播：
 
-- **Loss**：每个 epoch 的训练损失，分类使用 CrossEntropy，回归使用 MSE。
-- **Accuracy**：分类任务每个 epoch 在当前数据上的分类准确率。
-- **R² / MAE**：回归任务额外提供 R² 和平均绝对误差。
-- **梯度图像**：对每个 Linear/Conv2D 的 `parameter.grad` 取绝对值，归一化后渲染为热力图；同时显示权重形状和 L2 梯度范数。
+- **Loss**：每个 epoch 的训练损失；可从 CrossEntropy、MSE、L1、Huber、Next Token 中选择。
+- **Accuracy**：分类任务和 Nano-GPT 下一 Token 预测的准确率。
+- **R² / MAE**：回归任务提供 R² 和平均绝对误差。
+- **梯度图像**：对每个可训练权重（Linear、Conv2D、Attention、Encoder/Decoder、SwiGLU、位置编码等）的 `parameter.grad` 取绝对值，归一化后渲染为热力图；同时显示权重形状和 L2 梯度范数。
+- **Next Token**：Nano-GPT 输出 `[batch, seq, vocab]`，用输入 one-hot token 的移位序列作为目标，执行真实因果语言模型训练。
 - **实时流**：后端通过 NDJSON 逐 epoch 发送事件，前端可视化标签页即时更新，不需要等训练全部结束。
 - **历史快照**：保留最近 8 个 epoch 的梯度缩略图，方便观察变化。
 
 可视化训练从随机初始化开始，独立于当前模型标签页；不会把训练后的权重写回模型图。勾选可视化后点击 Run 会自动新建并切换到可视化标签页。
 
-## 并行计算工具
+## 并行计算工具与 CUDA
 
-当前实现优先兼容本地 CPU：
+- 后端 `GET /api/compute` 使用 `torch.cuda.is_available()` 自动探测 CUDA，并返回每个 GPU 的名称、显存和 `cuda:N` 标识。
+- 前端 Run 面板按探测结果启用/禁用设备选项；可用时用户可以直接选择 CPU 或具体 GPU。
+- 普通推理和可视化训练都会把 `compute_device` 传到独立 PyTorch 子进程；`runtime.py` 负责创建 `torch.device("cuda:N")` 并把模型和数据移动到对应设备。
+- 如果选择了不可用 CUDA，接口会返回明确错误而不是崩溃。
+- 当前仓库安装的是 CPU 版 PyTorch 2.14.1+cpu，当前机器也没有 GPU，因此 CUDA 路径未在真实 GPU 上做过硬件验证。在 CUDA 环境中安装对应 CUDA 版 PyTorch 后即可使用同一接口。
 
-- 后端 `GET /api/compute` 返回设备列表、默认设备和并行后端。
-- 前端 Run 面板提供“计算设备”选择；当前 CPU 可用，CUDA 入口已预留并显示不可用。
-- 普通推理和可视化训练都会传递 `compute_device`，后端在独立子进程中用 PyTorch CPU 执行。
-- 后续接入 CUDA、MPS 或多进程 DataLoader 时，可以沿用同一请求字段和 UI 接口。
+## 模型封装
+
+- 点击工作区顶部“封装模型”，填写名称和说明。
+- 后端会先验证模型图，再保存到 `data/custom_models/`，同时在左侧“模块库 → 我的封装”出现模型卡片。
+- 点击卡片会直接新建标签页并加载完整模型图，实现一键复用。
+- 封装的是**整张模型图快照**，不是把模型嵌成单个节点；上传数据仍与模型分开管理。
+- “Attention 封装示例”模板可用于演示完整封装流程。
 
 ## 扩展新模块
 
@@ -262,9 +292,9 @@ npx playwright test
 后续可扩展方向：
 
 - 将前端模块面板改为完全由 `GET /api/modules` 动态生成
-- 加入 ResNet 残差块、Transformer Encoder、Multi-Head Attention 等复合模块
-- 增加训练流程节点（损失、优化器、DataLoader）
-- 增加模型权重保存/加载、真实数据集训练和评估指标（accuracy / MAE 等）
+- 将封装模型进一步做成可嵌入画布的复合节点
+- 增加 DataLoader、验证集、学习率调度和 checkpoint
+- 增加模型权重保存/加载
 - 增加多用户认证、任务队列与更严格的资源隔离
 
 ## 当前限制
@@ -275,7 +305,9 @@ npx playwright test
 - Conv2D 图片一次上传一张，batch 固定为 1；Linear/NPY 支持多样本 batch。
 - Add 只接受两个形状完全相同的输入，不实现 PyTorch broadcasting。
 - 模型保存不包含上传数据；重新打开模型后需要重新上传样本。
-- 目前只验证了本地 CPU；CUDA/MPS 路径未在真实加速器上测试。
+- 当前机器安装的是 CPU 版 PyTorch 且没有 NVIDIA GPU；CUDA 检测、设备选择和执行路径已实现，但未进行真实 GPU 硬件验证。
+- 模型封装目前是“整图快照复用”，不是画布中的复合节点。
+- Nano-GPT 是字符级、one-hot 的小型教学实现，不包含 BPE tokenizer、KV cache、预训练权重和大规模语料。
 - 模型图、上传数据保存在本服务端本地磁盘，没有登录和权限系统，适合本地开发使用。
 - 导出代码是可运行的前向模型，不包含数据加载和训练循环。
 - 前端、后端默认面向本地使用，未做公网部署安全加固。

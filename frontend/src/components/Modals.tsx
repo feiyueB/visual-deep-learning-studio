@@ -260,3 +260,76 @@ function formatDate(value: string): string {
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleString('zh-CN', { hour12: false })
 }
+
+export function EncapsulateModelModal({
+  open,
+  defaultName,
+  onClose,
+  onSave,
+}: {
+  open: boolean
+  defaultName: string
+  onClose: () => void
+  onSave: (name: string, description: string) => Promise<void>
+}) {
+  const [name, setName] = useState(defaultName)
+  const [description, setDescription] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (open) {
+      setName(defaultName)
+      setDescription('')
+      setSaving(false)
+      setError(null)
+    }
+  }, [open, defaultName])
+
+  const submit = async () => {
+    if (!name.trim()) {
+      setError('请输入封装模型名称。')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await onSave(name.trim(), description.trim())
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '封装模型失败。')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      title="封装为可复用模型"
+      subtitle="保存整张已验证模型图；它会出现在左侧“模块库 → 我的封装”中，点击即可在新标签页打开。"
+      onClose={onClose}
+    >
+      <label className="modal-field">
+        <span>模型名称</span>
+        <input autoFocus value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
+      </label>
+      <label className="modal-field" style={{ marginTop: 12 }}>
+        <span>用途说明（可选）</span>
+        <textarea
+          value={description}
+          maxLength={300}
+          rows={3}
+          onChange={(event) => setDescription(event.target.value)}
+          placeholder="例如：Iris 分类基线模型"
+        />
+      </label>
+      {error && <div className="inline-message error">{error}</div>}
+      <div className="modal-actions">
+        <button className="secondary-button" onClick={onClose}>取消</button>
+        <button className="primary-button" onClick={() => void submit()} disabled={saving}>
+          {saving ? '封装中…' : '封装模型'}
+        </button>
+      </div>
+    </Modal>
+  )
+}

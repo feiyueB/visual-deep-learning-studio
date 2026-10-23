@@ -1,11 +1,13 @@
 import type {
   ComputeInfo,
+  CustomModelSummary,
   DatasetInfo,
   ExportResponse,
   GraphPayload,
   InferenceResponse,
   ModelSummary,
   RunResponse,
+  SavedCustomModel,
   SavedModel,
   StudioEdge,
   StudioNode,
@@ -223,6 +225,25 @@ export function listModels(): Promise<ModelSummary[]> {
 
 export function loadModel(id: string): Promise<SavedModel> {
   return request<SavedModel>(`/api/models/${encodeURIComponent(id)}`)
+}
+
+export function saveCustomModel(
+  name: string,
+  description: string,
+  graph: GraphPayload,
+): Promise<CustomModelSummary> {
+  return request<CustomModelSummary>('/api/custom-models', {
+    method: 'POST',
+    body: JSON.stringify({ name, description, graph }),
+  })
+}
+
+export function listCustomModels(): Promise<CustomModelSummary[]> {
+  return request<CustomModelSummary[]>('/api/custom-models')
+}
+
+export function loadCustomModel(id: string): Promise<SavedCustomModel> {
+  return request<SavedCustomModel>(`/api/custom-models/${encodeURIComponent(id)}`)
 }
 
 export function healthCheck(): Promise<{

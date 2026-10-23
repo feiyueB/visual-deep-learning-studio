@@ -19,6 +19,28 @@ from .graph_engine import build_node_config, infer_graph, parse_input_shape
 from .schemas import GraphDocument
 
 
+class SwiGLUBlock(nn.Module):
+    """Parameterized gated feed-forward block used by the SwiGLU node."""
+
+    def __init__(self, in_features: int, hidden_features: int, out_features: int):
+        super().__init__()
+        self.gate = nn.Linear(in_features, hidden_features, bias=False)
+        self.up = nn.Linear(in_features, hidden_features, bias=False)
+        self.down = nn.Linear(hidden_features, out_features, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.down(F.silu(self.gate(x)) * self.up(x))
+
+
+class LearnablePositionalEncoding(nn.Module):
+    def __init__(self, max_seq_len: int, embed_dim: int):
+        super().__init__()
+        self.position = nn.Parameter(torch.zeros(1, max_seq_len, embed_dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x + self.position[:, : x.shape[1], :]
+
+
 class DynamicGraphModel(nn.Module):
     """A real nn.Module assembled from the visual graph's topological order."""
 
@@ -57,16 +79,78 @@ class DynamicGraphModel(nn.Module):
                 self.module_labels[key] = f"Conv2D ({node_id})"
                 spec["module"] = key
                 spec["source"] = sources[(node_id, "in")]
-            elif node.type == "relu":
+            elif node.type == "positional_encoding":
+                key = f"m{index}"
+                self.ops[key] = LearnablePositionalEncoding(**module_params[node_id])
+                self.module_labels[key] = f"PosEncoding ({node_id})"
+                spec["module"] = key
                 spec["source"] = sources[(node_id, "in")]
-            elif node.type == "flatten":
+            elif node.type == "layer_norm":
+                key = f"m{index}"
+                self.ops[key] = nn.LayerNorm(**module_params[node_id])
+                self.module_labels[key] = f"LayerNorm ({node_id})"
+                spec["module"] = key
                 spec["source"] = sources[(node_id, "in")]
+            elif node.type in {"relu", "gelu", "silu", "tanh", "sigmoid", "flatten"}:
+                spec["source"] = sources[(node_id, "in")]
+            elif node.type == "swiglu":
+                key = f"m{index}"
+                self.ops[key] = SwiGLUBlock(**module_params[node_id])
+                self.module_labels[key] = f"SwiGLU ({node_id})"
+                spec["module"] = key
+                spec["source"] = sources[(node_id, "in")]
+            elif node.type == "attention":
+                key = f"m{index}"
+                params = module_params[node_id]
+                self.ops[key] = nn.MultiheadAttention(
+                    embed_dim=params["embed_dim"],
+                    num_heads=params["num_heads"],
+                    dropout=params["dropout"],
+                    batch_first=True,
+                )
+                self.ops[key].causal_enabled = bool(params.get("causal", False))
+                self.module_labels[key] = f"Attention ({node_id})"
+                spec["module"] = key
+                spec["source"] = sources[(node_id, "in")]
+            elif node.type == "encoder":
+                key = f"m{index}"
+                params = module_params[node_id]
+                self.ops[key] = nn.TransformerEncoderLayer(
+                    d_model=params["embed_dim"],
+                    nhead=params["num_heads"],
+                    dim_feedforward=params["ff_dim"],
+                    dropout=params["dropout"],
+                    activation="gelu",
+                    batch_first=True,
+                    norm_first=True,
+                )
+                self.module_labels[key] = f"Encoder ({node_id})"
+                spec["module"] = key
+                spec["source"] = sources[(node_id, "in")]
+            elif node.type == "decoder":
+                key = f"m{index}"
+                params = module_params[node_id]
+                self.ops[key] = nn.TransformerDecoderLayer(
+                    d_model=params["embed_dim"],
+                    nhead=params["num_heads"],
+                    dim_feedforward=params["ff_dim"],
+                    dropout=params["dropout"],
+                    activation="gelu",
+                    batch_first=True,
+                    norm_first=True,
+                )
+                self.module_labels[key] = f"Decoder ({node_id})"
+                spec["module"] = key
+                spec["source_tgt"] = sources[(node_id, "tgt")]
+                spec["source_memory"] = sources[(node_id, "memory")]
             elif node.type == "add":
                 spec["source_a"] = sources[(node_id, "a")]
                 spec["source_b"] = sources[(node_id, "b")]
             elif node.type == "output":
                 self.output_node_id = node_id
                 spec["source"] = sources[(node_id, "in")]
+            elif node.type in {"loss", "optimizer"}:
+                continue
             self.specs.append(spec)
 
         if not self.output_node_id:
@@ -85,6 +169,44 @@ class DynamicGraphModel(nn.Module):
                 values[node_id] = self.ops[spec["module"]](values[spec["source"]])
             elif node_type == "relu":
                 values[node_id] = F.relu(values[spec["source"]])
+            elif node_type == "gelu":
+                values[node_id] = F.gelu(values[spec["source"]])
+            elif node_type == "silu":
+                values[node_id] = F.silu(values[spec["source"]])
+            elif node_type == "tanh":
+                values[node_id] = torch.tanh(values[spec["source"]])
+            elif node_type == "sigmoid":
+                values[node_id] = torch.sigmoid(values[spec["source"]])
+            elif node_type == "swiglu":
+                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
+            elif node_type == "positional_encoding":
+                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
+            elif node_type == "layer_norm":
+                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
+            elif node_type == "attention":
+                source = values[spec["source"]]
+                attention_op = self.ops[spec["module"]]
+                if getattr(attention_op, "causal_enabled", False):
+                    length = source.shape[1]
+                    causal_mask = torch.triu(
+                        torch.ones(length, length, dtype=torch.bool, device=source.device),
+                        diagonal=1,
+                    )
+                    attended, _ = attention_op(
+                        source, source, source, need_weights=False, attn_mask=causal_mask
+                    )
+                else:
+                    attended, _ = attention_op(
+                        source, source, source, need_weights=False
+                    )
+                values[node_id] = attended
+            elif node_type == "encoder":
+                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
+            elif node_type == "decoder":
+                values[node_id] = self.ops[spec["module"]](
+                    values[spec["source_tgt"]],
+                    values[spec["source_memory"]],
+                )
             elif node_type == "flatten":
                 values[node_id] = torch.flatten(values[spec["source"]], start_dim=1)
             elif node_type == "add":
@@ -129,6 +251,30 @@ def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, A
         output = output.reshape(1, 1)
     batch_size = int(output.shape[0]) if output.dim() > 0 else 1
     last_dim = int(output.shape[-1]) if output.dim() > 1 else 0
+
+    if output.dim() == 3 and last_dim > 1:
+        probabilities = torch.softmax(output, dim=-1)
+        confidence, predicted = probabilities.max(dim=-1)
+        names = [f"token_{index}" for index in range(last_dim)]
+        preview = []
+        for sample_index in range(min(batch_size, 2)):
+            for position in range(min(int(output.shape[1]), 4)):
+                item = {
+                    "sampleIndex": sample_index,
+                    "sequencePosition": position,
+                    "predictedClass": names[int(predicted[sample_index, position])],
+                    "confidence": round(float(confidence[sample_index, position].item()), 6),
+                }
+                if labels and sample_index < len(labels):
+                    item["actualLabel"] = labels[sample_index]
+                preview.append(item)
+        return {
+            "type": "language_model",
+            "name": f"下一 Token 预测（{last_dim} 词表）",
+            "numClasses": last_dim,
+            "classNames": names,
+            "preview": preview,
+        }
 
     if last_dim > 1:
         probabilities = torch.softmax(output.reshape(batch_size, -1), dim=1)
@@ -202,11 +348,19 @@ def _uploaded_tensor(
 def resolve_device(compute_device: str = "cpu") -> torch.device:
     if compute_device == "cpu":
         return torch.device("cpu")
-    if compute_device in {"cuda", "auto"} and torch.cuda.is_available():
-        return torch.device("cuda")
     if compute_device == "auto":
-        return torch.device("cpu")
-    raise ValueError("当前环境没有可用的 CUDA 设备，请选择本地 CPU。")
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if compute_device == "cuda" or compute_device.startswith("cuda:"):
+        if not torch.cuda.is_available():
+            raise ValueError("当前环境没有可用的 CUDA 设备，请选择本地 CPU。")
+        if compute_device.startswith("cuda:"):
+            try:
+                index = int(compute_device.split(":", 1)[1])
+                torch.cuda.get_device_properties(index)
+            except (ValueError, RuntimeError) as exc:
+                raise ValueError(f"CUDA 设备 {compute_device} 不可用。") from exc
+        return torch.device(compute_device)
+    raise ValueError(f"不支持的计算设备：{compute_device}")
 
 
 def execute_graph(

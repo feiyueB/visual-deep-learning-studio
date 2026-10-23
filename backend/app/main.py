@@ -7,13 +7,18 @@ import platform
 from datetime import datetime, timezone
 from pathlib import Path
 
-import os
-
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from .compute import compute_info
+from .custom_store import (
+    CustomModelError,
+    list_custom_models,
+    load_custom_model,
+    save_custom_model,
+)
 from .data_store import (
     MAX_UPLOAD_BYTES,
     DataUploadError,
@@ -29,6 +34,7 @@ from .schemas import (
     ExportRequest,
     GraphDocument,
     InferRequest,
+    CustomModelSaveRequest,
     ModelSummary,
     RunRequest,
     SaveRequest,
@@ -81,26 +87,7 @@ def modules() -> dict:
 
 @app.get("/api/compute")
 def compute_devices() -> dict:
-    """Compute backend metadata. CPU is available now; accelerators can be added here."""
-    cpu_count = os.cpu_count() or 1
-    return {
-        "default": "cpu",
-        "parallelBackend": "PyTorch CPU",
-        "devices": [
-            {
-                "id": "cpu",
-                "label": "本地 CPU",
-                "available": True,
-                "detail": f"PyTorch CPU · 最多 {min(32, cpu_count)} 线程",
-            },
-            {
-                "id": "cuda",
-                "label": "CUDA GPU",
-                "available": False,
-                "detail": "当前环境未检测到可用 CUDA，接口已预留。",
-            },
-        ],
-    }
+    return compute_info()
 
 
 @app.post("/api/infer")
@@ -168,6 +155,30 @@ def visualize_stream(request: VisualizationRequest) -> StreamingResponse:
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/custom-models")
+def create_custom_model(request: CustomModelSaveRequest) -> dict:
+    graph = GraphDocument.model_validate(request.graph.model_dump())
+    try:
+        return save_custom_model(request.name, request.description, graph)
+    except CustomModelError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/custom-models")
+def get_custom_models() -> list[dict]:
+    return list_custom_models()
+
+
+@app.get("/api/custom-models/{model_id}")
+def get_custom_model(model_id: str) -> dict:
+    try:
+        return load_custom_model(model_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (CustomModelError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/export/code")

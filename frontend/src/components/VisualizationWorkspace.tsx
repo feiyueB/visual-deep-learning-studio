@@ -8,13 +8,15 @@ import type {
 } from '../types'
 
 interface TrainingStart {
-  taskType: 'classification' | 'regression'
+  taskType: 'classification' | 'regression' | 'language_model'
   classNames: string[]
   batchSize: number
   inputShape: number[]
   parameterCount: number
   epochs: number
   learningRate: number
+  lossName: string
+  optimizerName: string
   device: string
   threads: number
   dataFilename: string
@@ -54,6 +56,8 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           parameterCount: event.parameterCount ?? 0,
           epochs: event.epochs ?? payload.epochs,
           learningRate: event.learningRate ?? payload.learningRate,
+          lossName: event.lossName ?? 'AutoLoss',
+          optimizerName: event.optimizerName ?? 'Adam',
           device: event.device ?? payload.computeDevice,
           threads: event.threads ?? 1,
           dataFilename: event.dataFilename ?? payload.dataFilename,
@@ -112,7 +116,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
   const scorePoints = useMemo(
     () => metrics.map((metric) => ({
       x: metric.epoch,
-      y: taskType === 'classification' ? (metric.accuracy ?? 0) : (metric.r2 ?? 0),
+      y: taskType !== 'regression' ? (metric.accuracy ?? 0) : (metric.r2 ?? 0),
     })),
     [metrics, taskType],
   )
@@ -134,7 +138,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           <h1>训练可视化 · {payload.modelName}</h1>
           <p>
             真实反向传播 · {payload.dataFilename} · {payload.computeLabel} · Loss 与
-            {taskType === 'classification' ? ' Accuracy' : ' R²'} 实时曲线 · 权重梯度热力图
+            {taskType !== 'regression' ? ' Accuracy' : ' R²'} 实时曲线 · 权重梯度热力图
           </p>
         </div>
         <div className="visualization-status-wrap">
@@ -171,20 +175,22 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
             <VizStartStat label="设备" value={`${startInfo?.device ?? payload.computeDevice} · ${startInfo?.threads ?? '—'} 线程`} />
             <VizStartStat label="参数量" value={(startInfo?.parameterCount ?? 0).toLocaleString()} />
             <VizStartStat label="学习率" value={String(startInfo?.learningRate ?? payload.learningRate)} />
+            <VizStartStat label="Loss" value={startInfo?.lossName ?? '—'} />
+            <VizStartStat label="Optimizer" value={startInfo?.optimizerName ?? '—'} />
           </div>
         </div>
 
         <div className="viz-metric-cards">
           <MetricCard label="当前 Loss" value={latestMetric?.loss?.toFixed(6) ?? '—'} tone="loss" />
-          {taskType === 'classification' ? (
-            <MetricCard label="当前 Accuracy" value={latestMetric?.accuracy !== undefined ? `${(latestMetric.accuracy * 100).toFixed(2)}%` : '—'} tone="score" />
+          {taskType !== 'regression' ? (
+            <MetricCard label={taskType === 'language_model' ? 'Token Accuracy' : '当前 Accuracy'} value={latestMetric?.accuracy !== undefined ? `${(latestMetric.accuracy * 100).toFixed(2)}%` : '—'} tone="score" />
           ) : (
             <MetricCard label="当前 R²" value={latestMetric?.r2?.toFixed(4) ?? '—'} tone="score" />
           )}
           <MetricCard label="当前 Epoch" value={`${currentEpoch} / ${totalEpochs}`} tone="epoch" />
           <MetricCard
-            label={taskType === 'classification' ? '类别' : 'MAE'}
-            value={taskType === 'classification'
+            label={taskType !== 'regression' ? '类别' : 'MAE'}
+            value={taskType !== 'regression'
               ? String(startInfo?.classNames.length ?? '—')
               : latestMetric?.mae?.toFixed(4) ?? '—'}
             tone="neutral"
@@ -200,12 +206,12 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
             formatValue={(value) => value.toFixed(5)}
           />
           <MetricChart
-            title={`${taskType === 'classification' ? 'Accuracy' : 'R²'} 随时间变化`}
-            subtitle={taskType === 'classification' ? '当前数据上的分类准确率' : '当前数据上的回归 R²'}
+            title={`${taskType !== 'regression' ? 'Accuracy' : 'R²'} 随时间变化`}
+            subtitle={taskType === 'language_model' ? '下一 Token 预测准确率' : taskType === 'classification' ? '当前数据上的分类准确率' : '当前数据上的回归 R²'}
             points={scorePoints}
             color="#22c55e"
             domain={taskType === 'classification' ? [0, 1] : undefined}
-            formatValue={(value) => taskType === 'classification' ? `${(value * 100).toFixed(1)}%` : value.toFixed(4)}
+            formatValue={(value) => taskType !== 'regression' ? `${(value * 100).toFixed(1)}%` : value.toFixed(4)}
           />
         </div>
 

@@ -127,9 +127,9 @@ def _load_csv(content: bytes, expected_shape: list[int] | None, label_column: st
     elif label_column == "none":
         has_label = False
     else:
-        expected_features = expected_shape[-1] if expected_shape and len(expected_shape) == 1 else None
+        expected_elements = math.prod(expected_shape) if expected_shape else None
         has_label = (not column_is_numeric(width - 1)) or (
-            expected_features is not None and width == expected_features + 1
+            expected_elements is not None and width == expected_elements + 1
         )
 
     feature_columns = list(range(width))

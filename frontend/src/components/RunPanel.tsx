@@ -85,6 +85,11 @@ export function RunPanel({
               实时训练可视化需要至少 2 条带标签数据。请在左侧数据库上传带标签的 CSV。
             </div>
           )}
+          {visualize && (
+            <div className="training-config-note">
+              Loss / Optimizer 由模型图中的训练配置节点决定；未放置时自动使用 CrossEntropy/MSE 和 Adam。
+            </div>
+          )}
         </div>
 
         {isRunning && (
@@ -175,10 +180,20 @@ export function RunPanel({
                 {runResult.task && (
                   <div className="task-preview-card">
                     <div className="task-preview-title">
-                      <span>{runResult.task.type === 'classification' ? '分类预测预览' : '回归输出预览'}</span>
+                      <span>{runResult.task.type === 'language_model' ? '下一 Token 预测' : runResult.task.type === 'classification' ? '分类预测预览' : '回归输出预览'}</span>
                       <small>{runResult.inputSource === 'imported' ? '真实上传数据' : '随机输入'}</small>
                     </div>
-                    {runResult.task.type === 'classification' ? (
+                    {runResult.task.type === 'language_model' ? (
+                      <div className="prediction-list">
+                        {runResult.task.preview.map((item, index) => (
+                          <div className="prediction-row" key={`${item.sampleIndex}-${item.sequencePosition}-${index}`}>
+                            <span>样本 {item.sampleIndex + 1} · t{item.sequencePosition}</span>
+                            <code>{item.predictedClass}</code>
+                            <small>{typeof item.confidence === 'number' ? `${(item.confidence * 100).toFixed(1)}%` : ''}</small>
+                          </div>
+                        ))}
+                      </div>
+                    ) : runResult.task.type === 'classification' ? (
                       <div className="prediction-list">
                         {runResult.task.preview.map((item) => (
                           <div className="prediction-row" key={item.sampleIndex}>

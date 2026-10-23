@@ -57,9 +57,91 @@ def export_pytorch_code(graph: GraphDocument, model_name: str = "ExportedModel")
             )
             forward_lines.append(f"        # Conv2D ({index})")
             forward_lines.append(f"        {variable} = self.m{index}({source_var()})")
-        elif node.type == "relu":
-            forward_lines.append(f"        # ReLU ({index})")
-            forward_lines.append(f"        {variable} = torch.relu({source_var()})")
+        elif node.type in {"relu", "gelu", "silu", "tanh", "sigmoid"}:
+            op = {
+                "relu": "F.relu",
+                "gelu": "F.gelu",
+                "silu": "F.silu",
+                "tanh": "torch.tanh",
+                "sigmoid": "torch.sigmoid",
+            }[node.type]
+            forward_lines.append(f"        # {node.type} ({index})")
+            forward_lines.append(f"        {variable} = {op}({source_var()})")
+        elif node.type == "swiglu":
+            params = node.data.params
+            init_lines.append(
+                f"        self.m{index}_gate = nn.Linear({int(params.get('in_features', 16))}, "
+                f"{int(params.get('hidden_features', 32))}, bias=False)"
+            )
+            init_lines.append(
+                f"        self.m{index}_up = nn.Linear({int(params.get('in_features', 16))}, "
+                f"{int(params.get('hidden_features', 32))}, bias=False)"
+            )
+            init_lines.append(
+                f"        self.m{index}_down = nn.Linear({int(params.get('hidden_features', 32))}, "
+                f"{int(params.get('out_features', 16))}, bias=False)"
+            )
+            forward_lines.append(f"        # SwiGLU ({index})")
+            forward_lines.append(
+                f"        {variable} = self.m{index}_down("
+                f"F.silu(self.m{index}_gate({source_var()})) * self.m{index}_up({source_var()}))"
+            )
+        elif node.type == "attention":
+            params = node.data.params
+            causal = str(params.get("causal", "false")).lower() in {"true", "1", "yes"}
+            init_lines.append(
+                f"        self.m{index} = nn.MultiheadAttention("
+                f"embed_dim={int(params.get('embed_dim', 8))}, "
+                f"num_heads={int(params.get('num_heads', 2))}, "
+                f"dropout={float(params.get('dropout', 0.0))}, batch_first=True)"
+            )
+            forward_lines.append(f"        # Attention ({index})")
+            if causal:
+                forward_lines.append(f"        _seq = {source_var()}.shape[1]")
+                forward_lines.append(
+                    f"        _mask = torch.triu(torch.ones(_seq, _seq, dtype=torch.bool, device={source_var()}.device), diagonal=1)"
+                )
+                forward_lines.append(
+                    f"        {variable}, _ = self.m{index}({source_var()}, {source_var()}, {source_var()}, need_weights=False, attn_mask=_mask)"
+                )
+            else:
+                forward_lines.append(
+                    f"        {variable}, _ = self.m{index}({source_var()}, {source_var()}, {source_var()}, need_weights=False)"
+                )
+        elif node.type == "positional_encoding":
+            params = node.data.params
+            init_lines.append(
+                f"        self.m{index} = nn.Parameter(torch.zeros(1, {int(params.get('max_seq_len', 32))}, {int(params.get('embed_dim', 16))}))"
+            )
+            forward_lines.append(f"        # PosEncoding ({index})")
+            forward_lines.append(f"        {variable} = {source_var()} + self.m{index}[:, :{source_var()}.shape[1], :]")
+        elif node.type == "layer_norm":
+            params = node.data.params
+            init_lines.append(
+                f"        self.m{index} = nn.LayerNorm({int(params.get('normalized_shape', 16))})"
+            )
+            forward_lines.append(f"        # LayerNorm ({index})")
+            forward_lines.append(f"        {variable} = self.m{index}({source_var()})")
+        elif node.type in {"encoder", "decoder"}:
+            params = node.data.params
+            layer = "TransformerEncoderLayer" if node.type == "encoder" else "TransformerDecoderLayer"
+            init_lines.append(
+                f"        self.m{index} = nn.{layer}("
+                f"d_model={int(params.get('embed_dim', 8))}, "
+                f"nhead={int(params.get('num_heads', 2))}, "
+                f"dim_feedforward={int(params.get('ff_dim', 16))}, "
+                f"dropout={float(params.get('dropout', 0.0))}, "
+                "activation='gelu', batch_first=True, norm_first=True)"
+            )
+            forward_lines.append(f"        # {node.type} ({index})")
+            if node.type == "encoder":
+                forward_lines.append(f"        {variable} = self.m{index}({source_var()})")
+            else:
+                forward_lines.append(
+                    f"        {variable} = self.m{index}({source_var('tgt')}, {source_var('memory')})"
+                )
+        elif node.type in {"loss", "optimizer"}:
+            forward_lines.append(f"        # {node.type} 配置节点不参与前向计算 ({index})")
         elif node.type == "flatten":
             forward_lines.append(f"        # Flatten ({index})")
             forward_lines.append(f"        {variable} = torch.flatten({source_var()}, start_dim=1)")
@@ -85,6 +167,7 @@ def export_pytorch_code(graph: GraphDocument, model_name: str = "ExportedModel")
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 class {class_name}(nn.Module):
