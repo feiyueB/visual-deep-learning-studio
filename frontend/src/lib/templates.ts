@@ -172,3 +172,52 @@ export function cloneTemplate(template: GraphTemplate): {
     edges: structuredClone(template.edges),
   }
 }
+
+
+export interface DataLibraryItem {
+  id: string
+  name: string
+  category: '分类任务' | '回归任务' | '图像任务'
+  description: string
+  sample: SampleDefinition
+}
+
+export const DATA_LIBRARY: DataLibraryItem[] = [
+  {
+    id: 'iris-csv',
+    name: 'Iris 鸢尾花',
+    category: '分类任务',
+    description: '150 条 · 4 特征 · 3 类别',
+    sample: {
+      url: '/samples/iris.csv',
+      filename: 'iris.csv',
+      description: '真实 Iris 分类数据，最后两列为花瓣宽度和 species 标签。',
+      labelColumn: 'auto',
+    },
+  },
+  {
+    id: 'regression-csv',
+    name: '合成回归',
+    category: '回归任务',
+    description: '442 条 · 10 特征 · 连续目标',
+    sample: {
+      url: '/samples/regression.csv',
+      filename: 'regression.csv',
+      description: '合成回归数据，最后一列为目标值。',
+      labelColumn: 'auto',
+    },
+  },
+  {
+    id: 'digit-image',
+    name: '手写数字 7',
+    category: '图像任务',
+    description: '8×8 灰度图 · 标签 7',
+    sample: {
+      url: '/samples/digit_7.png',
+      filename: 'digit_7.png',
+      description: '真实手写数字图片，用于 Conv2D 图片输入预览。',
+      labelColumn: 'none',
+      sampleLabel: '7',
+    },
+  },
+]

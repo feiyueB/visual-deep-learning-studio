@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -428,3 +429,47 @@ def test_csv_upload_and_real_regression_run() -> None:
         assert result["task"]["preview"][0]["actualLabel"] is not None
     finally:
         client.delete(f"/api/data/{uploaded['dataId']}")
+
+
+def test_compute_device_reports_local_cpu() -> None:
+    response = client.get("/api/compute")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["default"] == "cpu"
+    cpu = next(device for device in payload["devices"] if device["id"] == "cpu")
+    assert cpu["available"] is True
+    assert "CPU" in cpu["label"]
+
+
+def test_streaming_visualization_returns_real_metrics_and_gradients() -> None:
+    uploaded = upload_sample("iris.csv", "[4]")
+    request_payload = {
+        **iris_graph(),
+        "data_id": uploaded["dataId"],
+        "epochs": 4,
+        "learning_rate": 0.05,
+        "compute_device": "cpu",
+    }
+    events: list[dict] = []
+    try:
+        with client.stream("POST", "/api/visualize/stream", json=request_payload) as response:
+            assert response.status_code == 200
+            assert "application/x-ndjson" in response.headers["content-type"]
+            for line in response.iter_lines():
+                if line.strip():
+                    events.append(json.loads(line))
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")
+
+    assert events[0]["type"] == "start"
+    assert events[0]["device"] == "cpu"
+    assert events[0]["batchSize"] == 150
+    epoch_events = [event for event in events if event["type"] == "epoch"]
+    assert len(epoch_events) == 4
+    assert events[-1]["type"] == "done"
+    for event in epoch_events:
+        assert "loss" in event["metrics"]
+        assert "accuracy" in event["metrics"]
+        assert event["gradients"]
+        assert event["gradients"][0]["image"].startswith("data:image/png;base64,")
+        assert event["gradients"][0]["norm"] >= 0

@@ -48,6 +48,14 @@ class InferRequest(GraphDocument):
 
 class RunRequest(GraphDocument):
     data_id: str | None = Field(default=None, max_length=64)
+    compute_device: str = Field(default="cpu", pattern=r"^(cpu|cuda|auto)$")
+
+
+class VisualizationRequest(GraphDocument):
+    data_id: str = Field(min_length=32, max_length=32)
+    epochs: int = Field(default=30, ge=1, le=100)
+    learning_rate: float = Field(default=0.05, gt=0, le=1)
+    compute_device: str = Field(default="cpu", pattern=r"^(cpu|cuda|auto)$")
 
 
 class ExportRequest(GraphDocument):

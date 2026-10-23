@@ -1,4 +1,5 @@
 import type {
+  ComputeInfo,
   DatasetInfo,
   ExportResponse,
   GraphPayload,
@@ -8,6 +9,7 @@ import type {
   SavedModel,
   StudioEdge,
   StudioNode,
+  TrainingEvent,
 } from '../types'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
@@ -85,11 +87,80 @@ export function inferGraph(graph: GraphPayload): Promise<InferenceResponse> {
   })
 }
 
-export function runGraph(graph: GraphPayload, dataId?: string | null): Promise<RunResponse> {
+export function runGraph(
+  graph: GraphPayload,
+  dataId?: string | null,
+  computeDevice = 'cpu',
+): Promise<RunResponse> {
   return request<RunResponse>('/api/run', {
     method: 'POST',
-    body: JSON.stringify({ ...graph, data_id: dataId ?? null }),
+    body: JSON.stringify({
+      ...graph,
+      data_id: dataId ?? null,
+      compute_device: computeDevice,
+    }),
   })
+}
+
+export function getComputeInfo(): Promise<ComputeInfo> {
+  return request<ComputeInfo>('/api/compute')
+}
+
+export async function streamTraining(
+  graph: GraphPayload,
+  dataId: string,
+  epochs: number,
+  learningRate: number,
+  computeDevice: string,
+  onEvent: (event: TrainingEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}/api/visualize/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...graph,
+        data_id: dataId,
+        epochs,
+        learning_rate: learningRate,
+        compute_device: computeDevice,
+      }),
+      signal,
+    })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new ApiError('无法连接训练可视化服务，请确认后端正在运行。')
+  }
+  if (!response.ok) {
+    const text = await response.text()
+    let detail = `训练请求失败（HTTP ${response.status}）`
+    try {
+      const payload = JSON.parse(text) as { detail?: string }
+      if (payload.detail) detail = payload.detail
+    } catch {
+      if (text) detail = text
+    }
+    throw new ApiError(detail, response.status)
+  }
+  if (!response.body) throw new ApiError('浏览器不支持流式训练结果。')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.trim()) continue
+      onEvent(JSON.parse(line) as TrainingEvent)
+    }
+  }
+  buffer += decoder.decode()
+  if (buffer.trim()) onEvent(JSON.parse(buffer) as TrainingEvent)
 }
 
 export async function uploadData(

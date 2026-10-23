@@ -7,8 +7,11 @@ import platform
 from datetime import datetime, timezone
 from pathlib import Path
 
+import os
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .data_store import (
@@ -22,7 +25,16 @@ from .executor import execute_graph_isolated
 from .exporter import export_pytorch_code
 from .graph_engine import infer_graph
 from .module_registry import MODULE_DEFINITIONS
-from .schemas import ExportRequest, GraphDocument, InferRequest, ModelSummary, RunRequest, SaveRequest
+from .schemas import (
+    ExportRequest,
+    GraphDocument,
+    InferRequest,
+    ModelSummary,
+    RunRequest,
+    SaveRequest,
+    VisualizationRequest,
+)
+from .training_executor import stream_training_events
 from .storage import EXPORTS_DIR, list_models, load_model, save_model
 
 app = FastAPI(
@@ -67,6 +79,30 @@ def modules() -> dict:
     return {"modules": MODULE_DEFINITIONS}
 
 
+@app.get("/api/compute")
+def compute_devices() -> dict:
+    """Compute backend metadata. CPU is available now; accelerators can be added here."""
+    cpu_count = os.cpu_count() or 1
+    return {
+        "default": "cpu",
+        "parallelBackend": "PyTorch CPU",
+        "devices": [
+            {
+                "id": "cpu",
+                "label": "本地 CPU",
+                "available": True,
+                "detail": f"PyTorch CPU · 最多 {min(32, cpu_count)} 线程",
+            },
+            {
+                "id": "cuda",
+                "label": "CUDA GPU",
+                "available": False,
+                "detail": "当前环境未检测到可用 CUDA，接口已预留。",
+            },
+        ],
+    }
+
+
 @app.post("/api/infer")
 def infer(request: InferRequest) -> dict:
     graph = GraphDocument.model_validate(request.model_dump())
@@ -105,8 +141,33 @@ def delete_data(data_id: str) -> dict:
 
 @app.post("/api/run")
 def run(request: RunRequest) -> dict:
-    graph = GraphDocument.model_validate(request.model_dump(exclude={"data_id"}))
-    return execute_graph_isolated(graph, data_id=request.data_id)
+    graph = GraphDocument.model_validate(
+        request.model_dump(exclude={"data_id", "compute_device"})
+    )
+    return execute_graph_isolated(
+        graph,
+        data_id=request.data_id,
+        compute_device=request.compute_device,
+    )
+
+
+@app.post("/api/visualize/stream")
+def visualize_stream(request: VisualizationRequest) -> StreamingResponse:
+    graph = GraphDocument.model_validate(
+        request.model_dump(exclude={"data_id", "epochs", "learning_rate", "compute_device"})
+    )
+    events = stream_training_events(
+        graph.model_dump(mode="json"),
+        request.data_id,
+        epochs=request.epochs,
+        learning_rate=request.learning_rate,
+        compute_device=request.compute_device,
+    )
+    return StreamingResponse(
+        events,
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/export/code")

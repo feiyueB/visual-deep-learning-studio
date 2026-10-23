@@ -34,6 +34,7 @@ class DynamicGraphModel(nn.Module):
             sources[(edge.target, target_handle)] = edge.source
 
         self.ops = nn.ModuleDict()
+        self.module_labels: dict[str, str] = {}
         self.specs: list[dict[str, Any]] = []
 
         for index, node_id in enumerate(topo):
@@ -47,11 +48,13 @@ class DynamicGraphModel(nn.Module):
             elif node.type == "linear":
                 key = f"m{index}"
                 self.ops[key] = nn.Linear(**module_params[node_id])
+                self.module_labels[key] = f"Linear ({node_id})"
                 spec["module"] = key
                 spec["source"] = sources[(node_id, "in")]
             elif node.type == "conv2d":
                 key = f"m{index}"
                 self.ops[key] = nn.Conv2d(**module_params[node_id])
+                self.module_labels[key] = f"Conv2D ({node_id})"
                 spec["module"] = key
                 spec["source"] = sources[(node_id, "in")]
             elif node.type == "relu":
@@ -196,7 +199,21 @@ def _uploaded_tensor(
     return tensor, source
 
 
-def execute_graph(graph: GraphDocument, uploaded_data: dict[str, Any] | None = None) -> dict[str, Any]:
+def resolve_device(compute_device: str = "cpu") -> torch.device:
+    if compute_device == "cpu":
+        return torch.device("cpu")
+    if compute_device in {"cuda", "auto"} and torch.cuda.is_available():
+        return torch.device("cuda")
+    if compute_device == "auto":
+        return torch.device("cpu")
+    raise ValueError("当前环境没有可用的 CUDA 设备，请选择本地 CPU。")
+
+
+def execute_graph(
+    graph: GraphDocument,
+    uploaded_data: dict[str, Any] | None = None,
+    compute_device: str = "cpu",
+) -> dict[str, Any]:
     """Validate, build and execute a real PyTorch forward pass."""
     inference = infer_graph(graph)
     if not inference["valid"]:
@@ -214,7 +231,19 @@ def execute_graph(graph: GraphDocument, uploaded_data: dict[str, Any] | None = N
 
     topo, module_params = build_node_config(graph, inference)
     started = time.perf_counter()
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    try:
+        device = resolve_device(compute_device)
+    except ValueError as exc:
+        return {
+            "success": False,
+            "status": "error",
+            "error": str(exc),
+            "errors": [],
+            "warnings": inference["warnings"],
+            "parameterCount": inference["parameterCount"],
+            "outputShape": None,
+            "elapsedMs": 0,
+        }
     torch.manual_seed(42)
     if device.type == "cuda":
         torch.cuda.manual_seed_all(42)

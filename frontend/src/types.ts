@@ -182,3 +182,68 @@ export interface ToastMessage {
   kind: 'success' | 'error' | 'info'
   message: string
 }
+
+
+export interface ComputeDevice {
+  id: string
+  label: string
+  available: boolean
+  detail: string
+}
+
+export interface ComputeInfo {
+  default: string
+  parallelBackend: string
+  devices: ComputeDevice[]
+}
+
+export interface VisualizationLaunchPayload {
+  sourceTabId: string
+  modelName: string
+  graph: GraphPayload
+  dataId: string
+  dataFilename: string
+  dataShape: number[]
+  labelCount: number
+  taskHint: 'classification' | 'regression' | 'unknown'
+  epochs: number
+  learningRate: number
+  computeDevice: string
+  computeLabel: string
+}
+
+export interface TrainingMetric {
+  epoch: number
+  loss: number
+  accuracy?: number
+  r2?: number
+  mae?: number
+}
+
+export interface GradientSnapshot {
+  epoch: number
+  layer: string
+  shape: number[]
+  image: string
+  norm: number
+}
+
+export interface TrainingEvent {
+  type: 'start' | 'epoch' | 'done' | 'error'
+  taskType?: 'classification' | 'regression'
+  classNames?: string[]
+  batchSize?: number
+  inputShape?: number[]
+  parameterCount?: number
+  epochs?: number
+  learningRate?: number
+  device?: string
+  threads?: number
+  dataFilename?: string
+  dataShape?: number[]
+  epoch?: number
+  metrics?: Record<string, number>
+  gradients?: GradientSnapshot[]
+  elapsedMs?: number
+  error?: string
+}

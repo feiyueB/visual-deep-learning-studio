@@ -28,7 +28,11 @@ def main() -> None:
             except DataUploadError as exc:
                 print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
                 return
-        result = execute_graph(graph, uploaded_data=uploaded_data)
+        result = execute_graph(
+            graph,
+            uploaded_data=uploaded_data,
+            compute_device=payload.get("compute_device", "cpu"),
+        )
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
     except Exception as exc:  # pragma: no cover - exercised through API errors
         traceback.print_exc(file=sys.stderr)

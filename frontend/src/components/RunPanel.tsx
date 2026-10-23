@@ -1,4 +1,4 @@
-import type { DatasetInfo, InferenceResponse, RunResponse } from '../types'
+import type { ComputeDevice, DatasetInfo, InferenceResponse, RunResponse } from '../types'
 import { formatShape } from '../lib/modules'
 
 interface RunPanelProps {
@@ -7,9 +7,29 @@ interface RunPanelProps {
   isRunning: boolean
   apiError: string | null
   dataset: DatasetInfo | null
+  visualize: boolean
+  onVisualizeChange: (value: boolean) => void
+  epochs: number
+  onEpochsChange: (value: number) => void
+  computeDevices: ComputeDevice[]
+  computeDevice: string
+  onComputeDeviceChange: (value: string) => void
 }
 
-export function RunPanel({ inference, runResult, isRunning, apiError, dataset }: RunPanelProps) {
+export function RunPanel({
+  inference,
+  runResult,
+  isRunning,
+  apiError,
+  dataset,
+  visualize,
+  onVisualizeChange,
+  epochs,
+  onEpochsChange,
+  computeDevices,
+  computeDevice,
+  onComputeDeviceChange,
+}: RunPanelProps) {
   return (
     <section className="run-panel panel">
       <div className="panel-heading run-heading">
@@ -23,6 +43,50 @@ export function RunPanel({ inference, runResult, isRunning, apiError, dataset }:
       </div>
 
       <div className="run-panel-body">
+        <div className="run-options-card">
+          <label className="visualize-toggle-row">
+            <input
+              type="checkbox"
+              checked={visualize}
+              onChange={(event) => onVisualizeChange(event.target.checked)}
+            />
+            <span className="toggle-copy">
+              <strong>运行后打开实时可视化标签页</strong>
+              <small>真实训练并查看 Loss、Accuracy/R² 和权重梯度热力图</small>
+            </span>
+          </label>
+          {visualize && (
+            <div className="visualization-options">
+              <label>
+                <span>训练 Epochs</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={100}
+                  value={epochs}
+                  onChange={(event) => onEpochsChange(Math.max(2, Math.min(100, Number(event.target.value) || 2)))}
+                />
+              </label>
+              <span className="learning-rate-note">Adam · lr 0.05</span>
+            </div>
+          )}
+          <label className="compute-selector">
+            <span>计算设备</span>
+            <select value={computeDevice} onChange={(event) => onComputeDeviceChange(event.target.value)}>
+              {computeDevices.map((device) => (
+                <option key={device.id} value={device.id} disabled={!device.available}>
+                  {device.label}{device.available ? '' : '（不可用）'}
+                </option>
+              ))}
+            </select>
+          </label>
+          {visualize && (!dataset || dataset.labelCount < 2) && (
+            <div className="inline-message warning">
+              实时训练可视化需要至少 2 条带标签数据。请在左侧数据库上传带标签的 CSV。
+            </div>
+          )}
+        </div>
+
         {isRunning && (
           <div className="running-state">
             <span className="spinner" />
