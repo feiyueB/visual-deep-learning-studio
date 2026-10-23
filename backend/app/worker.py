@@ -11,6 +11,7 @@ import json
 import sys
 import traceback
 
+from .data_store import DataUploadError, load_uploaded_data
 from .runtime import execute_graph
 from .schemas import GraphDocument
 
@@ -18,8 +19,16 @@ from .schemas import GraphDocument
 def main() -> None:
     try:
         payload = json.load(sys.stdin)
-        graph = GraphDocument.model_validate(payload)
-        result = execute_graph(graph)
+        graph = GraphDocument.model_validate(payload["graph"])
+        data_id = payload.get("data_id")
+        uploaded_data = None
+        if data_id:
+            try:
+                uploaded_data = load_uploaded_data(data_id)
+            except DataUploadError as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                return
+        result = execute_graph(graph, uploaded_data=uploaded_data)
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
     except Exception as exc:  # pragma: no cover - exercised through API errors
         traceback.print_exc(file=sys.stderr)

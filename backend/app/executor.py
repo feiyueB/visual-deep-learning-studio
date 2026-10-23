@@ -15,11 +15,11 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 EXECUTION_TIMEOUT_SECONDS = 15
 
 
-def execute_graph_isolated(graph: GraphDocument) -> dict[str, Any]:
+def execute_graph_isolated(graph: GraphDocument, data_id: str | None = None) -> dict[str, Any]:
     """Execute a graph in a separate Python process with a hard timeout."""
     env = os.environ.copy()
     env["PYTHONPATH"] = str(BACKEND_DIR) + os.pathsep + env.get("PYTHONPATH", "")
-    payload = graph.model_dump(mode="json")
+    payload = {"graph": graph.model_dump(mode="json"), "data_id": data_id}
     try:
         completed = subprocess.run(
             [sys.executable, "-m", "app.worker"],

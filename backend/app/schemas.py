@@ -47,7 +47,7 @@ class InferRequest(GraphDocument):
 
 
 class RunRequest(GraphDocument):
-    pass
+    data_id: str | None = Field(default=None, max_length=64)
 
 
 class ExportRequest(GraphDocument):

@@ -7,10 +7,17 @@ import platform
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from .data_store import (
+    MAX_UPLOAD_BYTES,
+    DataUploadError,
+    delete_uploaded_data,
+    parse_expected_shape,
+    process_upload,
+)
 from .executor import execute_graph_isolated
 from .exporter import export_pytorch_code
 from .graph_engine import infer_graph
@@ -66,10 +73,40 @@ def infer(request: InferRequest) -> dict:
     return infer_graph(graph)
 
 
+@app.post("/api/data/upload")
+async def upload_data(
+    file: UploadFile = File(...),
+    expected_shape: str = Form(""),
+    label_column: str = Form("auto"),
+    sample_label: str = Form(""),
+) -> dict:
+    try:
+        shape = parse_expected_shape(expected_shape)
+        content = await file.read(MAX_UPLOAD_BYTES + 1)
+        return process_upload(
+            file.filename or "upload",
+            content,
+            expected_shape=shape,
+            label_column=label_column,
+            sample_label=sample_label or None,
+        )
+    except DataUploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/data/{data_id}")
+def delete_data(data_id: str) -> dict:
+    try:
+        deleted = delete_uploaded_data(data_id)
+    except DataUploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"deleted": deleted, "dataId": data_id}
+
+
 @app.post("/api/run")
 def run(request: RunRequest) -> dict:
-    graph = GraphDocument.model_validate(request.model_dump())
-    return execute_graph_isolated(graph)
+    graph = GraphDocument.model_validate(request.model_dump(exclude={"data_id"}))
+    return execute_graph_isolated(graph, data_id=request.data_id)
 
 
 @app.post("/api/export/code")

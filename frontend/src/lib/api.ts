@@ -1,4 +1,5 @@
 import type {
+  DatasetInfo,
   ExportResponse,
   GraphPayload,
   InferenceResponse,
@@ -84,11 +85,51 @@ export function inferGraph(graph: GraphPayload): Promise<InferenceResponse> {
   })
 }
 
-export function runGraph(graph: GraphPayload): Promise<RunResponse> {
+export function runGraph(graph: GraphPayload, dataId?: string | null): Promise<RunResponse> {
   return request<RunResponse>('/api/run', {
     method: 'POST',
-    body: JSON.stringify(graph),
+    body: JSON.stringify({ ...graph, data_id: dataId ?? null }),
   })
+}
+
+export async function uploadData(
+  file: File,
+  expectedShape: number[],
+  labelColumn: 'auto' | 'none' | 'last' = 'auto',
+  sampleLabel?: string,
+): Promise<DatasetInfo> {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('expected_shape', JSON.stringify(expectedShape))
+  form.append('label_column', labelColumn)
+  if (sampleLabel) form.append('sample_label', sampleLabel)
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}/api/data/upload`, { method: 'POST', body: form })
+  } catch {
+    throw new ApiError('无法连接后端服务，请确认 FastAPI 已在 8000 端口启动。')
+  }
+  const text = await response.text()
+  let payload: unknown = null
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = { detail: text }
+    }
+  }
+  if (!response.ok) {
+    const detail =
+      payload && typeof payload === 'object' && 'detail' in payload
+        ? String((payload as { detail: unknown }).detail)
+        : `上传失败（HTTP ${response.status}）`
+    throw new ApiError(detail, response.status)
+  }
+  return payload as DatasetInfo
+}
+
+export async function deleteData(dataId: string): Promise<void> {
+  await request(`/api/data/${encodeURIComponent(dataId)}`, { method: 'DELETE' })
 }
 
 export function exportCode(graph: GraphPayload): Promise<ExportResponse> {

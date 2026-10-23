@@ -1,9 +1,19 @@
 import type { StudioEdge, StudioNode } from '../types'
 
+export interface SampleDefinition {
+  url: string
+  filename: string
+  description: string
+  labelColumn: 'auto' | 'none' | 'last'
+  sampleLabel?: string
+}
+
 export interface GraphTemplate {
   id: string
   name: string
   description: string
+  taskKind: 'classification' | 'regression' | 'demo'
+  sample?: SampleDefinition
   nodes: StudioNode[]
   edges: StudioEdge[]
 }
@@ -40,22 +50,30 @@ function edge(
   }
 }
 
-const linearNodes: StudioNode[] = [
-  node('tpl-input', 'input', 'Input', { shape: '784' }, 40, 180),
-  node('tpl-linear-1', 'linear', 'Linear', { in_features: 784, out_features: 128 }, 300, 180),
+const irisNodes: StudioNode[] = [
+  node('tpl-input', 'input', 'Input', { shape: '4' }, 40, 180),
+  node('tpl-linear-1', 'linear', 'Linear', { in_features: 4, out_features: 16 }, 300, 180),
   node('tpl-relu', 'relu', 'ReLU', {}, 560, 180),
-  node('tpl-linear-2', 'linear', 'Linear', { in_features: 128, out_features: 10 }, 820, 180),
+  node('tpl-linear-2', 'linear', 'Linear', { in_features: 16, out_features: 3 }, 820, 180),
   node('tpl-output', 'output', 'Output', {}, 1080, 180),
 ]
 
-const convNodes: StudioNode[] = [
-  node('tpl-input', 'input', 'Input', { shape: '1,28,28' }, 20, 160),
+const regressionNodes: StudioNode[] = [
+  node('tpl-input', 'input', 'Input', { shape: '10' }, 40, 180),
+  node('tpl-linear-1', 'linear', 'Linear', { in_features: 10, out_features: 32 }, 300, 180),
+  node('tpl-relu', 'relu', 'ReLU', {}, 560, 180),
+  node('tpl-linear-2', 'linear', 'Linear', { in_features: 32, out_features: 1 }, 820, 180),
+  node('tpl-output', 'output', 'Output', {}, 1080, 180),
+]
+
+const digitsNodes: StudioNode[] = [
+  node('tpl-input', 'input', 'Input', { shape: '1,8,8' }, 20, 160),
   node('tpl-conv-1', 'conv2d', 'Conv2D', { in_channels: 1, out_channels: 8, kernel_size: 3, stride: 1, padding: 1 }, 260, 160),
   node('tpl-relu-1', 'relu', 'ReLU', {}, 520, 160),
   node('tpl-conv-2', 'conv2d', 'Conv2D', { in_channels: 8, out_channels: 16, kernel_size: 3, stride: 2, padding: 1 }, 760, 160),
   node('tpl-relu-2', 'relu', 'ReLU', {}, 1020, 160),
   node('tpl-flat', 'flatten', 'Flatten', {}, 1260, 160),
-  node('tpl-linear', 'linear', 'Linear', { in_features: 3136, out_features: 10 }, 1490, 160),
+  node('tpl-linear', 'linear', 'Linear', { in_features: 256, out_features: 10 }, 1490, 160),
   node('tpl-output', 'output', 'Output', {}, 1730, 160),
 ]
 
@@ -69,10 +87,17 @@ const addNodes: StudioNode[] = [
 
 export const GRAPH_TEMPLATES: GraphTemplate[] = [
   {
-    id: 'linear',
-    name: 'Linear 分类网络',
-    description: 'Input → Linear(784,128) → ReLU → Linear(128,10) → Output',
-    nodes: linearNodes,
+    id: 'iris',
+    name: 'Iris 三分类（真实数据）',
+    description: '真实 Iris 数据：4 个特征 → Linear(4,16) → ReLU → Linear(16,3) → Output',
+    taskKind: 'classification',
+    sample: {
+      url: '/samples/iris.csv',
+      filename: 'iris.csv',
+      description: 'Iris 真实数据集，150 条样本、4 个特征、3 个品种标签。',
+      labelColumn: 'auto',
+    },
+    nodes: irisNodes,
     edges: [
       edge('tpl-e1', 'tpl-input', 'tpl-linear-1'),
       edge('tpl-e2', 'tpl-linear-1', 'tpl-relu'),
@@ -81,10 +106,37 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     ],
   },
   {
-    id: 'conv',
-    name: 'Conv2D 图像网络',
-    description: '两个 Conv2D + ReLU，再 Flatten 后接 Linear 输出 10 类。',
-    nodes: convNodes,
+    id: 'regression',
+    name: '合成回归（教学数据）',
+    description: '合成回归数据：10 个特征 → Linear(10,32) → ReLU → Linear(32,1) → Output',
+    taskKind: 'regression',
+    sample: {
+      url: '/samples/regression.csv',
+      filename: 'regression.csv',
+      description: '合成回归数据集，442 条样本、10 个特征、连续目标值。',
+      labelColumn: 'auto',
+    },
+    nodes: regressionNodes,
+    edges: [
+      edge('tpl-e1', 'tpl-input', 'tpl-linear-1'),
+      edge('tpl-e2', 'tpl-linear-1', 'tpl-relu'),
+      edge('tpl-e3', 'tpl-relu', 'tpl-linear-2'),
+      edge('tpl-e4', 'tpl-linear-2', 'tpl-output'),
+    ],
+  },
+  {
+    id: 'digits',
+    name: '手写数字分类（真实图片）',
+    description: '真实 8×8 手写数字图片：Conv2D → ReLU → Conv2D → Flatten → Linear(256,10)',
+    taskKind: 'classification',
+    sample: {
+      url: '/samples/digit_7.png',
+      filename: 'digit_7.png',
+      description: '真实 UCI / scikit-learn digits 手写数字图片，标签为 7。',
+      labelColumn: 'none',
+      sampleLabel: '7',
+    },
+    nodes: digitsNodes,
     edges: [
       edge('tpl-e1', 'tpl-input', 'tpl-conv-1'),
       edge('tpl-e2', 'tpl-conv-1', 'tpl-relu-1'),
@@ -99,6 +151,7 @@ export const GRAPH_TEMPLATES: GraphTemplate[] = [
     id: 'add',
     name: 'Add 分支示例',
     description: 'Input 分成两条路径，经 Add 汇合，演示多输入端口 a/b。',
+    taskKind: 'demo',
     nodes: addNodes,
     edges: [
       edge('tpl-e1', 'tpl-input', 'tpl-linear'),

@@ -1,16 +1,16 @@
 """Real PyTorch model construction and forward execution.
 
 This module is imported only by the isolated worker process.  It receives a
-validated graph specification, instantiates actual ``torch.nn`` modules and
-runs a real forward pass on a random input tensor.
+validated graph specification, optionally loads an uploaded numeric sample,
+instantiates actual ``torch.nn`` modules and runs a real forward pass.
 """
 
 from __future__ import annotations
 
-import math
 import time
 from typing import Any
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -107,7 +107,96 @@ def _tensor_summary(tensor: torch.Tensor, preview: int = 10) -> dict[str, Any]:
     }
 
 
-def execute_graph(graph: GraphDocument) -> dict[str, Any]:
+def _class_names(labels: list[Any] | None, num_classes: int) -> list[str]:
+    if labels:
+        unique: list[Any] = []
+        seen = set()
+        for label in labels:
+            key = (type(label).__name__, str(label))
+            if key not in seen:
+                seen.add(key)
+                unique.append(label)
+        if len(unique) == num_classes:
+            return [str(label) for label in unique]
+    return [f"类别 {index}" for index in range(num_classes)]
+
+
+def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, Any]:
+    if output.dim() == 0:
+        output = output.reshape(1, 1)
+    batch_size = int(output.shape[0]) if output.dim() > 0 else 1
+    last_dim = int(output.shape[-1]) if output.dim() > 1 else 0
+
+    if last_dim > 1:
+        probabilities = torch.softmax(output.reshape(batch_size, -1), dim=1)
+        confidence, predicted = probabilities.max(dim=1)
+        names = _class_names(labels, last_dim)
+        preview = []
+        for index in range(min(batch_size, 8)):
+            item = {
+                "sampleIndex": index,
+                "predictedClass": names[int(predicted[index])],
+                "confidence": round(float(confidence[index].item()), 6),
+            }
+            if labels and index < len(labels):
+                item["actualLabel"] = labels[index]
+            preview.append(item)
+        return {
+            "type": "classification",
+            "name": f"{last_dim} 分类",
+            "numClasses": last_dim,
+            "classNames": names,
+            "preview": preview,
+        }
+
+    values = output.detach().cpu().reshape(-1)
+    preview = []
+    for index in range(min(len(values), 8)):
+        item: dict[str, Any] = {
+            "sampleIndex": index,
+            "prediction": round(float(values[index].item()), 6),
+        }
+        if labels and index < len(labels):
+            item["actualLabel"] = labels[index]
+        preview.append(item)
+    return {
+        "type": "regression",
+        "name": "回归",
+        "outputValues": int(values.numel()),
+        "preview": preview,
+    }
+
+
+def _uploaded_tensor(
+    model: DynamicGraphModel,
+    uploaded_data: dict[str, Any],
+    device: torch.device,
+) -> tuple[torch.Tensor, dict[str, Any]]:
+    array = uploaded_data.get("array")
+    meta = uploaded_data.get("meta", {})
+    if not isinstance(array, np.ndarray):
+        raise ValueError("上传数据格式无效。")
+    tensor = torch.from_numpy(np.ascontiguousarray(array, dtype=np.float32)).to(device)
+    expected_tail = tuple(model.input_shape[1:])
+    actual_tail = tuple(tensor.shape[1:])
+    if tensor.ndim < 2 or actual_tail != expected_tail:
+        raise ValueError(
+            f"上传数据形状 {list(tensor.shape)} 与模型输入 [batch, {', '.join(map(str, expected_tail))}] 不兼容。"
+        )
+    if tensor.shape[0] < 1:
+        raise ValueError("上传数据至少需要 1 个样本。")
+    source = {
+        "inputSource": "imported",
+        "inputFilename": meta.get("filename", "uploaded-data"),
+        "inputKind": meta.get("kind", "tabular"),
+        "batchSize": int(tensor.shape[0]),
+        "dataNotice": "当前使用的是导入数据。",
+        "labels": meta.get("labels"),
+    }
+    return tensor, source
+
+
+def execute_graph(graph: GraphDocument, uploaded_data: dict[str, Any] | None = None) -> dict[str, Any]:
     """Validate, build and execute a real PyTorch forward pass."""
     inference = infer_graph(graph)
     if not inference["valid"]:
@@ -132,7 +221,32 @@ def execute_graph(graph: GraphDocument) -> dict[str, Any]:
 
     model = DynamicGraphModel(graph, topo, module_params).to(device)
     model.eval()
-    input_tensor = torch.randn(model.input_shape, device=device)
+
+    if uploaded_data is not None:
+        try:
+            input_tensor, source = _uploaded_tensor(model, uploaded_data, device)
+        except ValueError as exc:
+            return {
+                "success": False,
+                "status": "error",
+                "error": str(exc),
+                "errors": [],
+                "warnings": inference["warnings"],
+                "parameterCount": inference["parameterCount"],
+                "outputShape": None,
+                "elapsedMs": 0,
+            }
+    else:
+        input_tensor = torch.randn(model.input_shape, device=device)
+        source = {
+            "inputSource": "random",
+            "inputFilename": None,
+            "inputKind": "random",
+            "batchSize": int(input_tensor.shape[0]),
+            "dataNotice": "当前使用的是随机示例数据。请上传自己的数据以获得真实输入。",
+            "labels": None,
+        }
+
     forward_started = time.perf_counter()
     with torch.inference_mode():
         output = model(input_tensor)
@@ -141,8 +255,9 @@ def execute_graph(graph: GraphDocument) -> dict[str, Any]:
     elapsed_ms = round((time.perf_counter() - forward_started) * 1000, 3)
     total_ms = round((time.perf_counter() - started) * 1000, 3)
     parameter_count = sum(parameter.numel() for parameter in model.parameters())
+    task = _task_preview(output, source.get("labels"))
 
-    return {
+    result = {
         "success": True,
         "status": "success",
         "error": None,
@@ -156,5 +271,8 @@ def execute_graph(graph: GraphDocument) -> dict[str, Any]:
         "totalMs": total_ms,
         "inputSummary": _tensor_summary(input_tensor),
         "outputSummary": _tensor_summary(output),
+        "task": task,
         "message": "PyTorch 前向传播执行成功。",
     }
+    result.update({key: value for key, value in source.items() if key != "labels"})
+    return result

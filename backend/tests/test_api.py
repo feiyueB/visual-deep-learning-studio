@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from fastapi.testclient import TestClient
 
@@ -236,3 +240,191 @@ def test_exported_python_file_runs_standalone(tmp_path) -> None:
     assert "输出形状: (1, 10)" in completed.stdout
     assert "参数量: 101770" in completed.stdout
     assert "输出示例:" in completed.stdout
+
+
+SAMPLES_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public" / "samples"
+
+
+def iris_graph() -> dict:
+    return {
+        "version": 1,
+        "name": "iris-classifier",
+        "nodes": [
+            node("input", "input", {"shape": "4"}),
+            node("hidden", "linear", {"in_features": 4, "out_features": 16}),
+            node("act", "relu", {}),
+            node("logits", "linear", {"in_features": 16, "out_features": 3}),
+            node("output", "output", {}),
+        ],
+        "edges": [
+            edge("e1", "input", "hidden"),
+            edge("e2", "hidden", "act"),
+            edge("e3", "act", "logits"),
+            edge("e4", "logits", "output"),
+        ],
+    }
+
+
+def digits_graph() -> dict:
+    return {
+        "version": 1,
+        "name": "digits-classifier",
+        "nodes": [
+            node("input", "input", {"shape": "1,8,8"}),
+            node("conv1", "conv2d", {"in_channels": 1, "out_channels": 8, "kernel_size": 3, "stride": 1, "padding": 1}),
+            node("relu1", "relu", {}),
+            node("conv2", "conv2d", {"in_channels": 8, "out_channels": 16, "kernel_size": 3, "stride": 2, "padding": 1}),
+            node("relu2", "relu", {}),
+            node("flat", "flatten", {}),
+            node("logits", "linear", {"in_features": 256, "out_features": 10}),
+            node("output", "output", {}),
+        ],
+        "edges": [
+            edge("e1", "input", "conv1"),
+            edge("e2", "conv1", "relu1"),
+            edge("e3", "relu1", "conv2"),
+            edge("e4", "conv2", "relu2"),
+            edge("e5", "relu2", "flat"),
+            edge("e6", "flat", "logits"),
+            edge("e7", "logits", "output"),
+        ],
+    }
+
+
+def upload_sample(filename: str, expected_shape: str, label_column: str = "auto") -> dict:
+    content = (SAMPLES_DIR / filename).read_bytes()
+    media_type = "image/png" if filename.endswith(".png") else "text/csv"
+    response = client.post(
+        "/api/data/upload",
+        files={"file": (filename, content, media_type)},
+        data={"expected_shape": expected_shape, "label_column": label_column},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_csv_upload_and_real_batch_classification_run() -> None:
+    uploaded = upload_sample("iris.csv", "[4]")
+    assert uploaded["kind"] == "tabular"
+    assert uploaded["sampleShape"] == [4]
+    assert uploaded["dataShape"] == [150, 4]
+    assert uploaded["batchSize"] == 150
+    assert uploaded["labelName"] == "species"
+    assert uploaded["labelCount"] == 150
+    assert len(uploaded["previewRows"]) > 0
+    assert len(uploaded["imagePreviewDataUrl"] or "") == 0
+
+    try:
+        payload = {**iris_graph(), "data_id": uploaded["dataId"]}
+        result = client.post("/api/run", json=payload).json()
+        assert result["success"] is True, result
+        assert result["inputSource"] == "imported"
+        assert result["dataNotice"] == "当前使用的是导入数据。"
+        assert result["inputFilename"] == "iris.csv"
+        assert result["batchSize"] == 150
+        assert result["inputSummary"]["shape"] == [150, 4]
+        assert result["outputShape"] == [150, 3]
+        assert result["task"]["type"] == "classification"
+        assert result["task"]["numClasses"] == 3
+        assert set(result["task"]["classNames"]) == {"setosa", "versicolor", "virginica"}
+        assert len(result["task"]["preview"]) == 8
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")
+
+
+def test_npy_upload_and_real_batch_run() -> None:
+    array = np.array([[1.0, 2.0, 3.0, 4.0], [0.5, 0.25, 0.125, 0.0]], dtype=np.float32)
+    buffer = io.BytesIO()
+    np.save(buffer, array, allow_pickle=False)
+    response = client.post(
+        "/api/data/upload",
+        files={"file": ("features.npy", buffer.getvalue(), "application/octet-stream")},
+        data={"expected_shape": "[4]", "label_column": "none"},
+    )
+    assert response.status_code == 200, response.text
+    uploaded = response.json()
+    assert uploaded["sourceType"] == "npy"
+    assert uploaded["dataShape"] == [2, 4]
+    try:
+        result = client.post("/api/run", json={**iris_graph(), "data_id": uploaded["dataId"]}).json()
+        assert result["success"] is True, result
+        assert result["inputSummary"]["shape"] == [2, 4]
+        assert result["outputShape"] == [2, 3]
+        assert result["inputSource"] == "imported"
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")
+
+
+def test_image_upload_preview_and_real_conv_run() -> None:
+    response = client.post(
+        "/api/data/upload",
+        files={"file": ("digit_7.png", (SAMPLES_DIR / "digit_7.png").read_bytes(), "image/png")},
+        data={"expected_shape": "[1,8,8]", "label_column": "auto", "sample_label": "7"},
+    )
+    assert response.status_code == 200, response.text
+    uploaded = response.json()
+    assert uploaded["kind"] == "image"
+    assert uploaded["sampleShape"] == [1, 8, 8]
+    assert uploaded["dataShape"] == [1, 1, 8, 8]
+    assert uploaded["imagePreviewDataUrl"].startswith("data:image/png;base64,")
+    assert uploaded["labelsPreview"] == ["7"]
+
+    try:
+        result = client.post("/api/run", json={**digits_graph(), "data_id": uploaded["dataId"]}).json()
+        assert result["success"] is True, result
+        assert result["inputSource"] == "imported"
+        assert result["dataNotice"] == "当前使用的是导入数据。"
+        assert result["inputSummary"]["shape"] == [1, 1, 8, 8]
+        assert result["outputShape"] == [1, 10]
+        assert result["task"]["type"] == "classification"
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")
+
+
+def test_upload_rejects_shape_mismatch() -> None:
+    response = client.post(
+        "/api/data/upload",
+        files={"file": ("iris.csv", (SAMPLES_DIR / "iris.csv").read_bytes(), "text/csv")},
+        data={"expected_shape": "[5]", "label_column": "auto"},
+    )
+    assert response.status_code == 400
+    assert "不匹配" in response.json()["detail"] or "每个样本" in response.json()["detail"]
+
+
+def regression_graph() -> dict:
+    return {
+        "version": 1,
+        "name": "synthetic-regression",
+        "nodes": [
+            node("input", "input", {"shape": "10"}),
+            node("hidden", "linear", {"in_features": 10, "out_features": 32}),
+            node("act", "relu", {}),
+            node("prediction", "linear", {"in_features": 32, "out_features": 1}),
+            node("output", "output", {}),
+        ],
+        "edges": [
+            edge("e1", "input", "hidden"),
+            edge("e2", "hidden", "act"),
+            edge("e3", "act", "prediction"),
+            edge("e4", "prediction", "output"),
+        ],
+    }
+
+
+def test_csv_upload_and_real_regression_run() -> None:
+    uploaded = upload_sample("regression.csv", "[10]")
+    assert uploaded["dataShape"] == [442, 10]
+    assert uploaded["labelName"] == "target"
+    try:
+        result = client.post("/api/run", json={**regression_graph(), "data_id": uploaded["dataId"]}).json()
+        assert result["success"] is True, result
+        assert result["inputSource"] == "imported"
+        assert result["dataNotice"] == "当前使用的是导入数据。"
+        assert result["inputSummary"]["shape"] == [442, 10]
+        assert result["outputShape"] == [442, 1]
+        assert result["task"]["type"] == "regression"
+        assert result["task"]["name"] == "回归"
+        assert len(result["task"]["preview"]) == 8
+        assert result["task"]["preview"][0]["actualLabel"] is not None
+    finally:
+        client.delete(f"/api/data/{uploaded['dataId']}")

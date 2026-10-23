@@ -19,19 +19,23 @@ import { Sidebar } from './components/Sidebar'
 import { ModuleNode } from './components/ModuleNode'
 import { Inspector } from './components/Inspector'
 import { RunPanel } from './components/RunPanel'
+import { DataPanel } from './components/DataPanel'
 import { ExportCodeModal, LoadModelModal, SaveModelModal } from './components/Modals'
 import {
   buildGraphPayload,
+  deleteData,
   exportCode,
   healthCheck,
   inferGraph,
   loadModel,
   runGraph,
   saveModel,
+  uploadData,
 } from './lib/api'
 import { MODULE_BY_TYPE, defaultParams } from './lib/modules'
-import { GRAPH_TEMPLATES, cloneTemplate } from './lib/templates'
+import { GRAPH_TEMPLATES, cloneTemplate, type SampleDefinition } from './lib/templates'
 import type {
+  DatasetInfo,
   ExportResponse,
   GraphPayload,
   InferenceResponse,
@@ -63,11 +67,31 @@ function decoratedEdges(edges: StudioEdge[]): StudioEdge[] {
   }))
 }
 
+
+const INITIAL_TEMPLATE = GRAPH_TEMPLATES[0]
+
+function parseShapeText(value: unknown): number[] | null {
+  if (Array.isArray(value)) return value.map(Number)
+  if (typeof value !== 'string' || !value.trim()) return null
+  const parts = value.replace(/x/gi, ',').split(',').map((part) => part.trim()).filter(Boolean)
+  const parsed = parts.map(Number)
+  if (!parsed.length || parsed.some((item) => !Number.isFinite(item) || item < 1)) return null
+  return parsed
+}
+
+function sameShape(left: number[], right: number[] | null): boolean {
+  return Boolean(right && left.length === right.length && left.every((value, index) => value === right[index]))
+}
+
 export default function App() {
-  const initial = useMemo(() => cloneTemplate(GRAPH_TEMPLATES[0]), [])
+  const initial = useMemo(() => cloneTemplate(INITIAL_TEMPLATE), [])
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>(initial.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>(decoratedEdges(initial.edges))
-  const [modelName, setModelName] = useState(GRAPH_TEMPLATES[0].name)
+  const [modelName, setModelName] = useState(INITIAL_TEMPLATE.name)
+  const [dataset, setDataset] = useState<DatasetInfo | null>(null)
+  const [sampleDefinition, setSampleDefinition] = useState<SampleDefinition | null>(INITIAL_TEMPLATE.sample ?? null)
+  const [uploadingData, setUploadingData] = useState(false)
+  const [dataError, setDataError] = useState<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [inference, setInference] = useState<InferenceResponse>(EMPTY_INFERENCE)
@@ -164,6 +188,14 @@ export default function App() {
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
   const selectedDefinition = selectedNode ? MODULE_BY_TYPE[selectedNode.data.moduleType] : null
+  const inputNode = nodes.find((node) => node.data.moduleType === 'input') ?? null
+  const expectedInputShape = parseShapeText(inputNode?.data.params.shape)
+  const dataMode: 'tabular' | 'image' = nodes.some((node) => node.data.moduleType === 'conv2d')
+    ? 'image'
+    : 'tabular'
+  const datasetCompatible = dataset && expectedInputShape
+    ? sameShape(dataset.sampleShape, expectedInputShape)
+    : !dataset
 
   const addModuleAt = useCallback(
     (type: ModuleType, position?: { x: number; y: number }) => {
@@ -294,16 +326,75 @@ export default function App() {
     [selectedNodeId, setNodes],
   )
 
+  const handleUploadData = useCallback(
+    async (file: File, labelColumn: 'auto' | 'none' | 'last', sampleLabel?: string) => {
+      if (!expectedInputShape) {
+        setDataError('Input 节点形状无效，无法上传数据。')
+        return
+      }
+      setUploadingData(true)
+      setDataError(null)
+      try {
+        const uploaded = await uploadData(file, expectedInputShape, labelColumn, sampleLabel)
+        if (dataset) {
+          void deleteData(dataset.dataId).catch(() => undefined)
+        }
+        setDataset(uploaded)
+        setRunResult(null)
+        notify(`已导入 ${uploaded.filename}，形状 [${uploaded.dataShape.join(', ')}]。`, 'success')
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '数据上传失败。'
+        setDataError(message)
+        notify(message, 'error')
+      } finally {
+        setUploadingData(false)
+      }
+    },
+    [dataset, expectedInputShape, notify],
+  )
+
+  const handleLoadSampleData = useCallback(async () => {
+    if (!sampleDefinition) return
+    const sample = sampleDefinition
+    try {
+      const response = await fetch(sample.url)
+      if (!response.ok) throw new Error(`示例数据下载失败（HTTP ${response.status}）。`)
+      const blob = await response.blob()
+      const file = new File([blob], sample.filename, {
+        type: sample.filename.endsWith('.png') ? 'image/png' : 'text/csv',
+      })
+      await handleUploadData(file, sample.labelColumn, sample.sampleLabel)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '示例数据加载失败。'
+      setDataError(message)
+      notify(message, 'error')
+    }
+  }, [handleUploadData, notify, sampleDefinition])
+
+  const clearDataset = useCallback(() => {
+    if (dataset) {
+      void deleteData(dataset.dataId).catch(() => undefined)
+    }
+    setDataset(null)
+    setDataError(null)
+    setRunResult(null)
+    notify('已移除导入数据，Run 将使用随机示例 Tensor。', 'info')
+  }, [dataset, notify])
+
   const handleRun = async () => {
     if (!inference.valid) {
       notify('计算图还有错误，请先根据右侧诊断修复。', 'error')
+      return
+    }
+    if (dataset && !datasetCompatible) {
+      notify('上传数据形状与 Input 节点不匹配，请重新上传或修改模型。', 'error')
       return
     }
     setIsRunning(true)
     setRunResult(null)
     setApiError(null)
     try {
-      const result = await runGraph(payload)
+      const result = await runGraph(payload, dataset && datasetCompatible ? dataset.dataId : null)
       setRunResult(result)
       if (result.success) {
         notify('真实 PyTorch 前向传播执行成功。', 'success')
@@ -343,6 +434,10 @@ export default function App() {
         type: 'smoothstep',
       })),
     )
+    if (dataset) void deleteData(dataset.dataId).catch(() => undefined)
+    setDataset(null)
+    setSampleDefinition(null)
+    setDataError(null)
     setNodes(loadedNodes)
     setEdges(loadedEdges)
     setModelName(saved.name)
@@ -374,7 +469,11 @@ export default function App() {
     if (nodes.length > 0 && !window.confirm('加载示例会替换当前画布内容。未保存的修改将丢失，确定继续吗？')) {
       return
     }
+    if (dataset) void deleteData(dataset.dataId).catch(() => undefined)
     const cloned = cloneTemplate(template)
+    setDataset(null)
+    setSampleDefinition(template.sample ?? null)
+    setDataError(null)
     setNodes(cloned.nodes)
     setEdges(decoratedEdges(cloned.edges))
     setModelName(template.name)
@@ -387,8 +486,12 @@ export default function App() {
 
   const clearCanvas = () => {
     if (!window.confirm('确定清空画布吗？未保存的节点和连线会丢失。')) return
+    if (dataset) void deleteData(dataset.dataId).catch(() => undefined)
     setNodes([])
     setEdges([])
+    setDataset(null)
+    setSampleDefinition(null)
+    setDataError(null)
     setSelectedNodeId(null)
     setSelectedEdgeId(null)
     setRunResult(null)
@@ -440,8 +543,16 @@ export default function App() {
           <button
             className="run-button"
             onClick={() => void handleRun()}
-            disabled={isRunning || inferring || !inference.valid}
-            title={!inference.valid ? '请先修复计算图错误' : '执行真实 PyTorch 前向传播'}
+            disabled={isRunning || inferring || !inference.valid || Boolean(dataset && !datasetCompatible)}
+            title={
+              !inference.valid
+                ? '请先修复计算图错误'
+                : dataset && !datasetCompatible
+                  ? '导入数据与 Input 形状不匹配'
+                  : dataset
+                    ? '使用导入数据执行真实 PyTorch 前向传播'
+                    : '使用随机示例 Tensor 执行真实 PyTorch 前向传播'
+            }
           >
             {isRunning ? <span className="spinner small" /> : <span className="play-icon">▶</span>}
             {isRunning ? '运行中' : 'Run'}
@@ -508,19 +619,34 @@ export default function App() {
           </ReactFlow>
         </main>
 
-        <aside className="right-rail">
-          <Inspector
-            node={selectedNode}
-            edge={selectedEdge}
-            definition={selectedDefinition}
-            onChangeParam={changeParam}
-            onDelete={deleteSelection}
+        <aside className={`right-rail ${selectedNode || selectedEdge ? 'with-inspector' : ''}`}>
+          <DataPanel
+            expectedInputShape={expectedInputShape}
+            dataMode={dataMode}
+            dataset={dataset}
+            sample={sampleDefinition}
+            uploading={uploadingData}
+            error={dataError}
+            compatible={dataset ? datasetCompatible : true}
+            onUpload={handleUploadData}
+            onLoadSample={handleLoadSampleData}
+            onClear={clearDataset}
           />
+          {(selectedNode || selectedEdge) && (
+            <Inspector
+              node={selectedNode}
+              edge={selectedEdge}
+              definition={selectedDefinition}
+              onChangeParam={changeParam}
+              onDelete={deleteSelection}
+            />
+          )}
           <RunPanel
             inference={inference}
             runResult={runResult}
             isRunning={isRunning}
             apiError={apiError}
+            dataset={dataset}
           />
         </aside>
       </div>
@@ -530,6 +656,9 @@ export default function App() {
         <span>{edges.length} 条连线</span>
         <span className={inference.valid ? 'text-ok' : 'text-warn'}>
           {inference.valid ? '图校验通过' : '图尚未通过校验'}
+        </span>
+        <span className={dataset && datasetCompatible ? 'text-ok' : ''}>
+          数据：{dataset ? `${dataset.filename} [${dataset.dataShape.join(', ')}]` : '随机示例'}
         </span>
         <span className="statusbar-spacer" />
         <span className={`backend-indicator ${health}`}>

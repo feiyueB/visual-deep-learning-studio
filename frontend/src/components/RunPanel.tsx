@@ -1,4 +1,4 @@
-import type { InferenceResponse, RunResponse } from '../types'
+import type { DatasetInfo, InferenceResponse, RunResponse } from '../types'
 import { formatShape } from '../lib/modules'
 
 interface RunPanelProps {
@@ -6,9 +6,10 @@ interface RunPanelProps {
   runResult: RunResponse | null
   isRunning: boolean
   apiError: string | null
+  dataset: DatasetInfo | null
 }
 
-export function RunPanel({ inference, runResult, isRunning, apiError }: RunPanelProps) {
+export function RunPanel({ inference, runResult, isRunning, apiError, dataset }: RunPanelProps) {
   return (
     <section className="run-panel panel">
       <div className="panel-heading run-heading">
@@ -27,7 +28,11 @@ export function RunPanel({ inference, runResult, isRunning, apiError }: RunPanel
             <span className="spinner" />
             <div>
               <strong>正在执行真实 PyTorch 前向传播…</strong>
-              <span>后端在独立进程中构建模型并运行，请稍候。</span>
+              <span>
+                {dataset
+                  ? `使用 ${dataset.filename} 的 ${dataset.batchSize} 条真实样本。`
+                  : '当前没有导入数据，将使用随机示例 Tensor。'}
+              </span>
             </div>
           </div>
         )}
@@ -53,7 +58,11 @@ export function RunPanel({ inference, runResult, isRunning, apiError }: RunPanel
             <div className="ready-icon">▶</div>
             <div>
               <strong>计算图已通过校验</strong>
-              <span>点击顶部 Run 执行真实模型。参数量约 {inference.parameterCount.toLocaleString()}。</span>
+              <span>
+                {dataset
+                  ? `已选择导入数据 ${dataset.filename}（${dataset.batchSize} 条）。点击 Run 使用真实样本推理。`
+                  : '当前没有导入数据，点击 Run 将使用随机示例 Tensor。参数量约 ' + inference.parameterCount.toLocaleString() + '。'}
+              </span>
             </div>
           </div>
         )}
@@ -66,13 +75,21 @@ export function RunPanel({ inference, runResult, isRunning, apiError }: RunPanel
               </span>
               {runResult.success && <span className="device-badge">{runResult.device}</span>}
             </div>
+            {runResult.dataNotice && (
+              <div className={`data-source-banner ${runResult.inputSource ?? 'random'}`}>
+                <span className="data-source-icon">{runResult.inputSource === 'imported' ? 'DATA' : 'RAND'}</span>
+                <span>{runResult.dataNotice}</span>
+              </div>
+            )}
             {runResult.success ? (
               <>
-                <div className="result-grid">
+                <div className="result-grid result-grid-three">
+                  <ResultMetric label="输入形状" value={formatShape(runResult.inputSummary?.shape)} />
                   <ResultMetric label="输出形状" value={formatShape(runResult.outputShape)} />
+                  <ResultMetric label="Batch" value={String(runResult.batchSize ?? 1)} />
                   <ResultMetric label="参数量" value={runResult.parameterCount.toLocaleString()} />
                   <ResultMetric label="前向耗时" value={`${runResult.elapsedMs.toFixed(2)} ms`} />
-                  <ResultMetric label="输出类型" value={runResult.outputDtype ?? '—'} />
+                  <ResultMetric label="任务" value={runResult.task?.name ?? (runResult.inputSource === 'imported' ? '真实数据' : '随机输入')} />
                 </div>
                 {runResult.outputSummary && (
                   <div className="tensor-summary">
@@ -89,6 +106,38 @@ export function RunPanel({ inference, runResult, isRunning, apiError }: RunPanel
                       [{runResult.outputSummary.preview.join(', ')}
                       {runResult.outputSummary.elements > runResult.outputSummary.preview.length ? ', …' : ''}]
                     </code>
+                  </div>
+                )}
+                {runResult.task && (
+                  <div className="task-preview-card">
+                    <div className="task-preview-title">
+                      <span>{runResult.task.type === 'classification' ? '分类预测预览' : '回归输出预览'}</span>
+                      <small>{runResult.inputSource === 'imported' ? '真实上传数据' : '随机输入'}</small>
+                    </div>
+                    {runResult.task.type === 'classification' ? (
+                      <div className="prediction-list">
+                        {runResult.task.preview.map((item) => (
+                          <div className="prediction-row" key={item.sampleIndex}>
+                            <span>样本 {item.sampleIndex + 1}</span>
+                            <code>{item.predictedClass}</code>
+                            <small>
+                              {typeof item.confidence === 'number' ? `${(item.confidence * 100).toFixed(1)}%` : ''}
+                              {item.actualLabel !== undefined ? ` · 真实 ${String(item.actualLabel)}` : ''}
+                            </small>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="prediction-list">
+                        {runResult.task.preview.map((item) => (
+                          <div className="prediction-row" key={item.sampleIndex}>
+                            <span>样本 {item.sampleIndex + 1}</span>
+                            <code>{item.prediction}</code>
+                            <small>{item.actualLabel !== undefined ? `真实 ${String(item.actualLabel)}` : '预测值'}</small>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 {runResult.warnings.length > 0 && (

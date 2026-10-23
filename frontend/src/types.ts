@@ -66,6 +66,45 @@ export interface InferenceResponse {
   parameterCount: number
 }
 
+
+export type DataKind = 'tabular' | 'array' | 'image'
+
+export interface DatasetInfo {
+  dataId: string
+  filename: string
+  sourceType: 'csv' | 'npy' | 'image'
+  kind: DataKind
+  sampleShape: number[]
+  dataShape: number[]
+  batchSize: number
+  dtype: string
+  columns: string[]
+  labelName: string | null
+  labelsPreview: (string | number)[]
+  labelCount: number
+  previewRows: number[][]
+  stats: { min: number; max: number; mean: number } | null
+  imagePreviewDataUrl: string | null
+  message: string
+}
+
+export interface TaskPreviewItem {
+  sampleIndex: number
+  predictedClass?: string
+  confidence?: number
+  prediction?: number
+  actualLabel?: string | number
+}
+
+export interface TaskPreview {
+  type: 'classification' | 'regression'
+  name: string
+  numClasses?: number
+  classNames?: string[]
+  outputValues?: number
+  preview: TaskPreviewItem[]
+}
+
 export interface RunResponse {
   success: boolean
   status: 'success' | 'error'
@@ -80,6 +119,12 @@ export interface RunResponse {
   totalMs?: number
   inputSummary?: TensorSummary
   outputSummary?: TensorSummary
+  inputSource?: 'imported' | 'random'
+  inputFilename?: string | null
+  inputKind?: string
+  batchSize?: number
+  dataNotice?: string
+  task?: TaskPreview
   message?: string
 }
 
