@@ -1,3 +1,5 @@
+import { Blocks, Database, Search, X, FileSpreadsheet, FileImage, Box, Upload } from 'lucide-react'
+import { ModuleGlyph } from './ModuleGlyph'
 import { useEffect, useRef, useState } from 'react'
 import { CATEGORIES, MODULE_DEFINITIONS } from '../lib/modules'
 import { DATA_LIBRARY, type DataLibraryItem, type SampleDefinition } from '../lib/templates'
@@ -9,6 +11,7 @@ type LibraryDragPayload =
   | { kind: 'data'; id: string; category: string }
 
 interface UnifiedSidebarProps {
+  hasTransformer: boolean
   expectedInputShape: number[] | null
   dataMode: 'tabular' | 'image'
   dataset: DatasetInfo | null
@@ -97,6 +100,7 @@ function initialLibraryOrder(): Array<'modules' | 'data'> {
 }
 
 export function UnifiedSidebar({
+  hasTransformer,
   expectedInputShape,
   dataMode,
   dataset,
@@ -111,6 +115,9 @@ export function UnifiedSidebar({
   customModelsLoading,
   onReuseCustomModel,
 }: UnifiedSidebarProps) {
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLowerCase()
+  const matches = (value: string) => value.toLowerCase().includes(term)
   const csvInputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const [modulesOpen, setModulesOpen] = useState(true)
@@ -118,7 +125,10 @@ export function UnifiedSidebar({
   const [openModuleCategories, setOpenModuleCategories] = useState<Record<string, boolean>>({
     基础: true,
     视觉: true,
+    激活: true,
+    训练配置: false,
     组合: true,
+    Transformer: false,
     '我的封装': true,
   })
   const [openDataCategories, setOpenDataCategories] = useState<Record<string, boolean>>({
@@ -150,6 +160,10 @@ export function UnifiedSidebar({
       }),
     )
   }, [moduleLayout, dataLayout, libraryOrder])
+
+  useEffect(() => {
+    if (hasTransformer) setOpenModuleCategories((state) => ({ ...state, Transformer: true }))
+  }, [hasTransformer])
 
   const toggleModuleCategory = (category: string) => {
     setOpenModuleCategories((current) => ({ ...current, [category]: !current[category] }))
@@ -249,12 +263,14 @@ export function UnifiedSidebar({
   }
 
   return (
-    <aside className="sidebar unified-sidebar">
-      <div className="sidebar-heading">
-        <span className="eyebrow">WORKSPACE LIBRARIES</span>
-        <h2>资源库</h2>
-        <p>模块和真实数据放在同一列</p>
-      </div>
+    <aside className="sidebar unified-sidebar" aria-label="资源库">
+      <label className="resource-search">
+        <Search />
+        <input type="search" aria-label="查找资源" value={query} placeholder="查找模块或数据"
+          onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
+          onChange={(event) => { setQuery(event.target.value); setDataOpen(true); setModulesOpen(true) }} />
+        {query ? <button onClick={() => setQuery('')} aria-label="清除搜索"><X /></button> : <kbd>Ctrl K</kbd>}
+      </label>
 
       <div
         className="library-scroll"
@@ -306,7 +322,7 @@ export function UnifiedSidebar({
           onDragOver={(event) => event.preventDefault()}
 
         >
-          <div className="library-root-header" role="button" tabIndex={0} onClick={() => setModulesOpen((value) => !value)}>
+          <div className="library-root-header" role="button" tabIndex={0} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === 'Enter') event.currentTarget.click() }} onClick={() => setModulesOpen((value) => !value)}>
             <span
               className="library-drag-grip"
               draggable
@@ -321,7 +337,7 @@ export function UnifiedSidebar({
               }}
               onDragEnd={() => { setDraggedRoot(null); draggedRootRef.current = null }}
             >⠿</span>
-            <span className="library-root-icon modules">M</span>
+            <Blocks className="library-root-icon" />
             <span>
               <strong>模块库</strong>
               <small>{MODULE_DEFINITIONS.length} 个模块</small>
@@ -334,8 +350,9 @@ export function UnifiedSidebar({
                 const modules = (moduleLayout[category] ?? [])
                   .map((type) => MODULE_DEFINITIONS.find((item) => item.type === type))
                   .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                  .filter((m) => matches([m.label, m.displayName, category].join(' ')))
                 if (!modules.length) return null
-                const isOpen = openModuleCategories[category] !== false
+                const isOpen = Boolean(term) || openModuleCategories[category] !== false
                 return (
                   <div className="tree-folder" key={category}>
                     <button
@@ -369,12 +386,7 @@ export function UnifiedSidebar({
                             onClick={() => onAddModule(definition.type)}
                             title={definition.description}
                           >
-                            <span
-                              className="palette-icon"
-                              style={{ backgroundColor: `${definition.color}22`, color: definition.color }}
-                            >
-                              {definition.icon}
-                            </span>
+                            <ModuleGlyph type={definition.type} />
                             <span className="palette-text">
                               <strong>{definition.label}</strong>
                               <small>{definition.displayName}</small>
@@ -387,26 +399,26 @@ export function UnifiedSidebar({
                 )
               })}
 
-              <div className="tree-folder">
+              <div className="tree-folder" hidden={Boolean(term) && !customModels.some((m) => matches(m.name))}>
                 <button className="tree-folder-header" onClick={() => toggleModuleCategory('我的封装')}>
                   <span className="tree-chevron">{openModuleCategories['我的封装'] !== false ? '▾' : '▸'}</span>
                   <span>我的封装</span>
                   <small>{customModels.length}</small>
                 </button>
-                {openModuleCategories['我的封装'] !== false && (
+                {(term || openModuleCategories['我的封装'] !== false) && (
                   <div className="tree-children">
                     {customModelsLoading && <div className="library-hint">加载封装模型…</div>}
                     {!customModelsLoading && customModels.length === 0 && (
                       <div className="library-hint">点击顶部“封装模型”保存第一张可复用模型图。</div>
                     )}
-                    {customModels.map((model) => (
+                    {customModels.filter((m) => matches(m.name)).map((model) => (
                       <button
                         className="custom-model-item"
                         key={model.id}
                         onClick={() => void onReuseCustomModel(model)}
                         title={model.description || model.name}
                       >
-                        <span className="data-file-icon model">MDL</span>
+                        <Box />
                         <span>
                           <strong>{model.name}</strong>
                           <small>
@@ -429,7 +441,7 @@ export function UnifiedSidebar({
           onDragOver={(event) => event.preventDefault()}
 
         >
-          <div className="library-root-header" role="button" tabIndex={0} onClick={() => setDataOpen((value) => !value)}>
+          <div className="library-root-header" role="button" tabIndex={0} onKeyDown={(event) => { if (event.target === event.currentTarget && event.key === 'Enter') event.currentTarget.click() }} onClick={() => setDataOpen((value) => !value)}>
             <span
               className="library-drag-grip"
               draggable
@@ -444,19 +456,27 @@ export function UnifiedSidebar({
               }}
               onDragEnd={() => { setDraggedRoot(null); draggedRootRef.current = null }}
             >⠿</span>
-            <span className="library-root-icon data">D</span>
+            <Database className="library-root-icon" />
             <span>
               <strong>数据库</strong>
-              <small>示例与上传数据</small>
+              <small>{DATA_LIBRARY.length} 个示例</small>
             </span>
+            <button className="quick-upload" title="上传本地数据" aria-label="上传本地数据" disabled={uploading || !expectedInputShape}
+              onClick={(event) => {
+                event.stopPropagation()
+                setDataOpen(true)
+                setOpenDataCategories((current) => ({ ...current, 本地上传: true }))
+                requestAnimationFrame(() => (dataMode === 'image' ? imageInputRef : csvInputRef).current?.click())
+              }}><Upload /></button>
             <span className="tree-chevron">{dataOpen ? '▾' : '▸'}</span>
           </div>
 
           {dataOpen && (
             <div className="library-tree">
               {DATA_CATEGORIES.map((category) => {
-                const items = dataLayout[category] ?? []
-                const isOpen = openDataCategories[category] !== false
+                const items = (dataLayout[category] ?? []).filter((item) => matches([item.name, item.sample.filename, category].join(' ')))
+                if (term && !items.length) return null
+                const isOpen = Boolean(term) || openDataCategories[category] !== false
                 return (
                   <div className="tree-folder" key={category}>
                     <button
@@ -488,9 +508,7 @@ export function UnifiedSidebar({
                             onClick={() => void onLoadSample(item.sample)}
                             title={item.description}
                           >
-                            <span className={`data-file-icon ${item.category === '图像任务' ? 'image' : 'table'}`}>
-                              {item.category === '图像任务' ? 'IMG' : 'CSV'}
-                            </span>
+                            {item.category === '图像任务' ? <FileImage /> : <FileSpreadsheet />}
                             <span>
                               <strong>{item.name}</strong>
                               <small>{item.description}</small>
@@ -503,7 +521,7 @@ export function UnifiedSidebar({
                 )
               })}
 
-              <div className="tree-folder">
+              <div className="tree-folder" hidden={Boolean(term)}>
                 <button className="tree-folder-header" onClick={() => toggleDataCategory('本地上传')}>
                   <span className="tree-chevron">{openDataCategories['本地上传'] !== false ? '▾' : '▸'}</span>
                   <span>本地上传</span>
@@ -566,7 +584,7 @@ export function UnifiedSidebar({
                 )}
               </div>
 
-              <div className="tree-folder">
+              <div className="tree-folder" hidden={Boolean(term)}>
                 <button className="tree-folder-header" onClick={() => toggleDataCategory('当前数据')}>
                   <span className="tree-chevron">{openDataCategories['当前数据'] !== false ? '▾' : '▸'}</span>
                   <span>当前数据</span>
@@ -596,10 +614,7 @@ export function UnifiedSidebar({
         </section>
       </div>
 
-      <div className="sidebar-footnote">
-        <strong>操作提示</strong>
-        <span>拖动 ⠿ 调整库/模块/数据顺序 · 拖模块到画布 · 点击数据加载</span>
-      </div>
+      {term && <div className="search-empty">没有匹配的资源</div>}
     </aside>
   )
 }

@@ -21,6 +21,8 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from .native import native
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 UPLOADS_DIR = PROJECT_ROOT / "data" / "uploads"
 
@@ -84,15 +86,31 @@ def _parse_label(cell: str) -> str | float:
 
 
 def _load_csv(content: bytes, expected_shape: list[int] | None, label_column: str) -> dict[str, Any]:
+    if label_column not in {"auto", "none", "last"}:
+        raise DataUploadError("标签列选项必须是 auto、none 或 last。")
+    try:
+        dialect = csv.Sniffer().sniff(content[:8192].decode("utf-8-sig", errors="ignore"), delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    # 罕见引号规则和解析失败的输入继续使用原有诊断路径。
+    if native and dialect.quotechar == '"' and not dialect.skipinitialspace:
+        expected = math.prod(expected_shape) if expected_shape else 0
+        parsed = native.read_table(
+            content, ord(dialect.delimiter), label_column, min(expected, MAX_COLUMNS),
+            (MAX_ROWS, MAX_COLUMNS, MAX_ELEMENTS),
+        )
+        if parsed is not None:
+            values, width, header, labels = parsed
+            return _csv_result(values.reshape(-1, width), header, labels, expected_shape, label_column)
+    return _load_csv_python(content, expected_shape, label_column, dialect)
+
+
+def _load_csv_python(content: bytes, expected_shape: list[int] | None, label_column: str, dialect: Any) -> dict[str, Any]:
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise DataUploadError("CSV 必须使用 UTF-8 编码。") from exc
 
-    try:
-        dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
-    except csv.Error:
-        dialect = csv.excel
     rows = [row for row in csv.reader(io.StringIO(text), dialect) if any(cell.strip() for cell in row)]
     if not rows:
         raise DataUploadError("CSV 文件是空的。")
@@ -109,7 +127,7 @@ def _load_csv(content: bytes, expected_shape: list[int] | None, label_column: st
         header: list[str] | None = None
         data_rows = rows
     else:
-        header = [cell.strip() or f"column_{index + 1}" for index, cell in enumerate(rows[0])]
+        header = [cell.strip() for cell in rows[0]]
         data_rows = rows[1:]
     if not data_rows:
         raise DataUploadError("CSV 只有表头，没有数据行。")
@@ -117,13 +135,8 @@ def _load_csv(content: bytes, expected_shape: list[int] | None, label_column: st
     def column_is_numeric(index: int) -> bool:
         return all(_safe_float(row[index]) is not None for row in data_rows)
 
-    if label_column not in {"auto", "none", "last"}:
-        raise DataUploadError("标签列选项必须是 auto、none 或 last。")
-
-    has_label_override = False
     if label_column == "last":
         has_label = True
-        has_label_override = True
     elif label_column == "none":
         has_label = False
     else:
@@ -133,14 +146,12 @@ def _load_csv(content: bytes, expected_shape: list[int] | None, label_column: st
         )
 
     feature_columns = list(range(width))
-    label_name: str | None = None
-    labels: list[str | float] | None = None
+    labels = None
     if has_label:
         if width < 2:
             raise DataUploadError("标签列不能同时作为唯一的特征列。")
         feature_columns = list(range(width - 1))
-        label_name = header[-1] if header else "label"
-        labels = [_parse_label(row[-1]) for row in data_rows]
+        labels = [row[-1] for row in data_rows]
 
     features: list[list[float]] = []
     for row_index, row in enumerate(data_rows):
@@ -156,22 +167,25 @@ def _load_csv(content: bytes, expected_shape: list[int] | None, label_column: st
     array = np.asarray(features, dtype=np.float32)
     if array.size > MAX_ELEMENTS:
         raise DataUploadError(f"数据元素数量过大，最多 {MAX_ELEMENTS:,} 个。")
+    return _csv_result(array, header, labels, expected_shape, label_column)
+
+
+def _csv_result(
+    array: np.ndarray, header: list[str] | None, labels: list[str] | None,
+    expected_shape: list[int] | None, label_column: str,
+) -> dict[str, Any]:
     sample_shape = _resolve_tabular_sample_shape(array, expected_shape)
-    array = array.reshape((array.shape[0], *sample_shape))
-    names = (
-        [header[index] for index in feature_columns]
-        if header
-        else [f"feature_{index + 1}" for index in feature_columns]
-    )
+    width = array.shape[1]
+    names = [name or f"column_{i + 1}" for i, name in enumerate(header or [])]
     return {
-        "array": array,
+        "array": array.reshape((len(array), *sample_shape)),
         "sample_shape": sample_shape,
-        "columns": names,
-        "labels": labels,
-        "label_name": label_name,
+        "columns": names[:width] or [f"feature_{i + 1}" for i in range(width)],
+        "labels": [_parse_label(label) for label in labels] if labels else None,
+        "label_name": (names[-1] if names else "label") if labels else None,
         "source_type": "csv",
         "kind": "tabular",
-        "auto_label": has_label and not has_label_override,
+        "auto_label": bool(labels) and label_column == "auto",
     }
 
 

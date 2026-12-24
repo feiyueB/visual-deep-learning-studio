@@ -21,6 +21,7 @@ from PIL import Image
 
 from .data_store import DataUploadError, load_uploaded_data
 from .graph_engine import build_node_config, infer_graph
+from .native import native
 from .runtime import DynamicGraphModel, resolve_device
 from .schemas import GraphDocument
 
@@ -30,13 +31,11 @@ def _label_key(value: Any) -> str:
 
 
 def _render_gradient_image(gradient: torch.Tensor, size: int = 96) -> str:
-    array = gradient.detach().cpu().numpy()
-    array = np.nan_to_num(np.abs(array).astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0)
-    flat = array.reshape(-1)
+    # 热力图只显示前 4096 个值，先截取再传回 CPU。
+    array = gradient.detach().reshape(-1)[:4096].cpu().numpy()
+    flat = np.nan_to_num(np.abs(array).astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0)
     if flat.size == 0:
         flat = np.zeros(1, dtype=np.float32)
-    if flat.size > 4096:
-        flat = flat[:4096]
     side = max(1, int(math.ceil(math.sqrt(flat.size))))
     padded = np.zeros(side * side, dtype=np.float32)
     padded[: flat.size] = flat
@@ -70,23 +69,23 @@ def _render_gradient_image(gradient: torch.Tensor, size: int = 96) -> str:
 
 
 def _gradient_snapshots(model: DynamicGraphModel, epoch: int) -> list[dict[str, Any]]:
-    snapshots: list[dict[str, Any]] = []
-    for name, parameter in model.named_parameters():
-        if parameter.grad is None or not name.endswith(".weight"):
-            continue
-        parts = name.split(".")
-        module_key = parts[1] if len(parts) > 1 else name
-        label = model.module_labels.get(module_key, name)
-        snapshots.append(
-            {
-                "epoch": epoch,
-                "layer": label,
-                "shape": list(parameter.shape),
-                "image": _render_gradient_image(parameter.grad),
-                "norm": round(float(parameter.grad.detach().norm().item()), 6),
-            }
-        )
-    return snapshots
+    weights = {name: p.grad for name, p in model.named_parameters() if p.grad is not None and name.endswith(".weight")}
+    gradients = list(weights.values())
+    if native and hasattr(torch, "_foreach_norm") and all(g.dtype == torch.float32 for g in gradients):
+        previews = native.snapshots(gradients)
+    else:
+        previews = [(g.norm().item(), _render_gradient_image(g)) for g in gradients]
+    return [
+        {
+            "epoch": epoch,
+            "parameter": name,
+            "layer": model.module_labels.get(name.split(".")[1], name),
+            "shape": list(gradient.shape),
+            "image": image,
+            "norm": round(norm, 6),
+        }
+        for (name, gradient), (norm, image) in zip(weights.items(), previews, strict=True)
+    ]
 
 
 def _classification_targets(labels: list[Any], num_classes: int) -> tuple[torch.Tensor, list[str]]:
@@ -177,8 +176,9 @@ def train_events(
         }
         return
 
+    notices: list[str] = []
     try:
-        device = resolve_device(compute_device)
+        device = resolve_device(compute_device, notices)
     except ValueError as exc:
         yield {"type": "error", "error": str(exc)}
         return
@@ -287,6 +287,7 @@ def train_events(
             "lossName": loss_name,
             "optimizerName": optimizer_name,
             "device": str(device),
+            "deviceNotice": " ".join(notices),
             "threads": torch.get_num_threads(),
             "dataFilename": meta.get("filename", "uploaded-data"),
             "dataShape": list(input_tensor.shape),
@@ -317,8 +318,7 @@ def train_events(
                         "accuracy": round(accuracy, 6),
                     }
                 elif task_type == "classification":
-                    probabilities = F.softmax(evaluated.reshape(input_tensor.shape[0], -1), dim=1)
-                    predicted = probabilities.argmax(dim=1)
+                    predicted = evaluated.reshape(input_tensor.shape[0], -1).argmax(dim=1)
                     accuracy = float((predicted == targets).float().mean().item())
                     metrics = {
                         "loss": round(float(loss.item()), 6),

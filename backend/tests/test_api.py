@@ -115,7 +115,7 @@ def test_linear_shape_inference_and_real_forward() -> None:
     assert result["status"] == "success"
     assert result["outputShape"] == [1, 10]
     assert result["parameterCount"] == 101_770
-    assert result["device"] in {"cpu", "cuda"}
+    assert result["device"] == str(resolve_device("auto"))
     assert len(result["outputSummary"]["preview"]) == 10
     assert result["elapsedMs"] >= 0
 
@@ -438,7 +438,8 @@ def test_compute_device_reports_local_cpu() -> None:
     response = client.get("/api/compute")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["default"] == "cpu"
+    assert payload["default"] == "auto"
+    assert payload["autoDevice"] == str(resolve_device("auto"))
     cpu = next(device for device in payload["devices"] if device["id"] == "cpu")
     assert cpu["available"] is True
     assert "CPU" in cpu["label"]
@@ -703,17 +704,20 @@ def test_nanogpt_inference_and_next_token_training_stream() -> None:
         with client.stream(
             "POST",
             "/api/visualize/stream",
-            json={**graph, "data_id": uploaded["dataId"], "epochs": 2, "learning_rate": 0.05, "compute_device": "cpu"},
+            json={**graph, "data_id": uploaded["dataId"], "epochs": 2, "learning_rate": 0.05},
         ) as response:
             assert response.status_code == 200
             for line in response.iter_lines():
                 if line.strip():
                     events.append(json.loads(line))
+        assert events[0]["device"] == events[-1]["device"] == str(resolve_device("auto"))
         assert events[0]["taskType"] == "language_model"
         assert events[0]["lossName"] == "CrossEntropyLoss (next token)"
         assert events[0]["optimizerName"] == "AdamW"
         assert len([event for event in events if event["type"] == "epoch"]) == 2
         assert any(event["gradients"] for event in events if event["type"] == "epoch")
+        gradients = events[1]["gradients"]
+        assert len({item["parameter"] for item in gradients}) == len(gradients)
         assert events[-1]["type"] == "done"
     finally:
         client.delete(f"/api/data/{uploaded['dataId']}")

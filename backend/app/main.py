@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import importlib.metadata
 import platform
+import subprocess
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .compute import compute_info
+from .compute import probe_compute
 from .custom_store import (
     CustomModelError,
     list_custom_models,
@@ -30,6 +35,7 @@ from .executor import execute_graph_isolated
 from .exporter import export_pytorch_code
 from .graph_engine import infer_graph
 from .module_registry import MODULE_DEFINITIONS
+from .native import native
 from .schemas import (
     ExportRequest,
     GraphDocument,
@@ -76,6 +82,7 @@ def health() -> dict:
         "service": "visual-deep-learning-studio",
         "python": platform.python_version(),
         "torch": torch_version,
+        "native": native is not None,
         "time": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -85,9 +92,22 @@ def modules() -> dict:
     return {"modules": MODULE_DEFINITIONS}
 
 
+_probe_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def _device_snapshot(window: int) -> dict:
+    # 同一时间段内共享一次探测，实际任务仍会独立校验设备。
+    return probe_compute()
+
+
 @app.get("/api/compute")
 def compute_devices() -> dict:
-    return compute_info()
+    try:
+        with _probe_lock:
+            return _device_snapshot(int(monotonic() // 30))
+    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="设备检测失败，请重试。") from exc
 
 
 @app.post("/api/infer")
@@ -106,7 +126,8 @@ async def upload_data(
     try:
         shape = parse_expected_shape(expected_shape)
         content = await file.read(MAX_UPLOAD_BYTES + 1)
-        return process_upload(
+        return await run_in_threadpool(
+            process_upload,
             file.filename or "upload",
             content,
             expected_shape=shape,

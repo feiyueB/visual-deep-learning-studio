@@ -23,6 +23,7 @@ def stream_training_events(
     compute_device: str,
 ) -> Iterator[str]:
     env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(BACKEND_DIR) + os.pathsep + env.get("PYTHONPATH", "")
     payload = {
         "graph": graph_payload,
@@ -36,7 +37,7 @@ def stream_training_events(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
         bufsize=1,
         cwd=str(BACKEND_DIR),
         env=env,

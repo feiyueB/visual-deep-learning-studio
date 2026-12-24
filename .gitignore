@@ -4,6 +4,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+backend/native/target/
+backend/app/studio_native*.pyd
+backend/app/studio_native*.so
 
 # Node / frontend
 frontend/node_modules/

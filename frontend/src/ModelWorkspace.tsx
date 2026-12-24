@@ -1,8 +1,10 @@
+import { Blocks, CircleCheck, CircleAlert, Database, FileCode2, FolderOpen, Maximize, Minus, Plus, Map, PackagePlus, Play, Save, Search, SquareTerminal, Trash2, Workflow, X, Pencil } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
-  Controls,
+  useViewport,
+  useStore,
   MarkerType,
   MiniMap,
   Panel,
@@ -26,7 +28,6 @@ import {
   buildGraphPayload,
   deleteData,
   exportCode,
-  getComputeInfo,
   healthCheck,
   inferGraph,
   listCustomModels,
@@ -40,7 +41,7 @@ import {
 import { MODULE_BY_TYPE, defaultParams } from './lib/modules'
 import { GRAPH_TEMPLATES, cloneTemplate, type SampleDefinition } from './lib/templates'
 import type {
-  ComputeDevice,
+  ComputeInfo,
   CustomModelSummary,
   DatasetInfo,
   ExportResponse,
@@ -72,7 +73,7 @@ function decoratedEdges(edges: StudioEdge[]): StudioEdge[] {
     ...edge,
     type: 'smoothstep',
     markerEnd: { type: MarkerType.ArrowClosed },
-    style: { stroke: '#64748b', strokeWidth: 2 },
+    style: { stroke: '#8896ac', strokeWidth: 2 },
   }))
 }
 
@@ -113,7 +114,9 @@ function graphPayloadToStudio(graph: GraphPayload): { nodes: StudioNode[]; edges
 }
 
 interface ModelWorkspaceProps {
+  active: boolean
   tabId: string
+  computeInfo?: ComputeInfo | null
   initialTemplateId?: string
   initialGraph?: GraphPayload
   initialTitle?: string
@@ -123,7 +126,9 @@ interface ModelWorkspaceProps {
 }
 
 function ModelWorkspaceInner({
+  active,
   tabId,
+  computeInfo,
   initialTemplateId,
   initialGraph,
   initialTitle,
@@ -150,13 +155,13 @@ function ModelWorkspaceInner({
   const [sampleDefinition, setSampleDefinition] = useState<SampleDefinition | null>(initialTemplate?.sample ?? null)
   const [uploadingData, setUploadingData] = useState(false)
   const [dataError, setDataError] = useState<string | null>(null)
+  const [libraryOpen, setLibraryOpen] = useState(() => window.innerWidth > 820)
+  const [dockOpen, setDockOpen] = useState(true)
+  const [showMap, setShowMap] = useState(false)
   const [centerView, setCenterView] = useState<'model' | 'data'>('model')
   const [visualizeRequested, setVisualizeRequested] = useState(false)
   const [visualizationEpochs, setVisualizationEpochs] = useState(20)
-  const [computeDevices, setComputeDevices] = useState<ComputeDevice[]>([
-    { id: 'cpu', label: '本地 CPU', available: true, detail: 'PyTorch CPU' },
-  ])
-  const [computeDevice, setComputeDevice] = useState('cpu')
+  const [computeDevice, setComputeDevice] = useState('auto')
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [inference, setInference] = useState<InferenceResponse>(EMPTY_INFERENCE)
@@ -171,6 +176,7 @@ function ModelWorkspaceInner({
   const [customModels, setCustomModels] = useState<CustomModelSummary[]>([])
   const [customModelsLoading, setCustomModelsLoading] = useState(false)
   const [health, setHealth] = useState<'checking' | 'ok' | 'down'>('checking')
+  const [native, setNative] = useState(false)
   const [torchVersion, setTorchVersion] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const inferenceRequest = useRef(0)
@@ -183,7 +189,7 @@ function ModelWorkspaceInner({
     [modelName, nodes, edges],
   )
   const inferenceKey = useMemo(
-    () => JSON.stringify({ nodes: payload.nodes, edges: payload.edges }),
+    () => JSON.stringify({ nodes: payload.nodes.map(({ id, type, data }) => ({ id, type, data })), edges: payload.edges }),
     [payload.nodes, payload.edges],
   )
 
@@ -200,6 +206,7 @@ function ModelWorkspaceInner({
     healthCheck()
       .then((result) => {
         if (!active) return
+        setNative(result.native)
         setHealth('ok')
         setTorchVersion(result.torch)
       })
@@ -218,20 +225,6 @@ function ModelWorkspaceInner({
   useEffect(() => {
     titleCallbackRef.current(modelName || '未命名模型')
   }, [modelName])
-
-  useEffect(() => {
-    let active = true
-    getComputeInfo()
-      .then((info) => {
-        if (!active) return
-        setComputeDevices(info.devices)
-        setComputeDevice(info.default)
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [])
 
   const refreshCustomModels = useCallback(async () => {
     setCustomModelsLoading(true)
@@ -274,7 +267,7 @@ function ModelWorkspaceInner({
                 style:
                   edgeInference?.valid === false
                     ? { stroke: '#ef4444', strokeWidth: 2.5 }
-                    : { stroke: '#64748b', strokeWidth: 2 },
+                    : { stroke: '#8896ac', strokeWidth: 2 },
               }
             }),
           )
@@ -363,7 +356,7 @@ function ModelWorkspaceInner({
             id: `edge-${crypto.randomUUID()}`,
             type: 'smoothstep',
             markerEnd: { type: MarkerType.ArrowClosed },
-            style: { stroke: '#64748b', strokeWidth: 2 },
+            style: { stroke: '#8896ac', strokeWidth: 2 },
           },
           withoutPrevious,
         )
@@ -398,7 +391,9 @@ function ModelWorkspaceInner({
   }, [notify, selectedEdgeId, selectedNodeId, setEdges, setNodes])
 
   useEffect(() => {
+    if (!active) return
     const onDeleteKey = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"], dialog[open]')) return
       if (event.key !== 'Delete' && event.key !== 'Backspace') return
       const target = event.target as HTMLElement | null
       if (
@@ -416,7 +411,7 @@ function ModelWorkspaceInner({
     }
     window.addEventListener('keydown', onDeleteKey)
     return () => window.removeEventListener('keydown', onDeleteKey)
-  }, [deleteSelection, selectedEdgeId, selectedNodeId])
+  }, [active, deleteSelection, selectedEdgeId, selectedNodeId])
 
   const changeParam = useCallback(
     (name: string, value: string | number) => {
@@ -487,6 +482,7 @@ function ModelWorkspaceInner({
   }, [dataset, notify])
 
   const handleRun = async () => {
+    setDockOpen(true)
     if (!inference.valid) {
       notify('计算图还有错误，请先根据右侧诊断修复。', 'error')
       return
@@ -500,7 +496,6 @@ function ModelWorkspaceInner({
         notify('实时可视化需要至少 2 条带标签数据，请先在左侧数据库上传带标签 CSV。', 'error')
         return
       }
-      const selectedCompute = computeDevices.find((device) => device.id === computeDevice)
       onOpenVisualization({
         sourceTabId: tabId,
         modelName: modelName || '未命名模型',
@@ -513,7 +508,7 @@ function ModelWorkspaceInner({
         epochs: visualizationEpochs,
         learningRate: 0.05,
         computeDevice,
-        computeLabel: selectedCompute?.label ?? computeDevice,
+        computeLabel: computeDevice === 'auto' ? '自动选卡' : computeDevice,
       })
       notify('已新建可视化标签页，正在启动真实训练。', 'success')
       return
@@ -580,7 +575,7 @@ function ModelWorkspaceInner({
     setRunResult(null)
     setLoadOpen(false)
     notify(`已打开模型“${saved.name}”。`, 'success')
-    window.setTimeout(() => void fitView({ padding: 0.2, duration: 400 }), 100)
+    window.setTimeout(() => void fitView({ padding: 0.07, duration: 250 }), 100)
   }
 
   const handleExport = async () => {
@@ -607,6 +602,7 @@ function ModelWorkspaceInner({
     const cloned = cloneTemplate(template)
     setDataset(null)
     setSampleDefinition(template.sample ?? null)
+    setCenterView('model')
     setDataError(null)
     setNodes(cloned.nodes)
     setEdges(decoratedEdges(cloned.edges))
@@ -615,7 +611,7 @@ function ModelWorkspaceInner({
     setSelectedEdgeId(null)
     setRunResult(null)
     notify(`已加载示例：${template.name}`, 'info')
-    window.setTimeout(() => void fitView({ padding: 0.2, duration: 400 }), 100)
+    window.setTimeout(() => void fitView({ padding: 0.07, duration: 250 }), 100)
   }
 
   const clearCanvas = () => {
@@ -632,19 +628,50 @@ function ModelWorkspaceInner({
     setModelName('未命名模型')
   }
 
+  const runDisabled = isRunning || inferring || uploadingData || !inference.valid || Boolean(dataset && !datasetCompatible)
+  const searchResources = () => {
+    setLibraryOpen(true)
+    requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.tab-panel.active .resource-search input')?.focus())
+  }
+
+  useEffect(() => {
+    if (!active) return
+    const shortcuts = (event: KeyboardEvent) => {
+      if (event.repeat || document.querySelector('[role="dialog"], dialog[open]')) return
+      const key = event.key.toLowerCase()
+      if (event.altKey && key === '1') setLibraryOpen((value) => !value)
+      else if (event.altKey && key === '4') setDockOpen((value) => !value)
+      else if (event.ctrlKey || event.metaKey) {
+        if (key === 'k') searchResources()
+        else if (key === 's') setSaveOpen(true)
+        else if (key === 'o') setLoadOpen(true)
+        else if (key === 'enter') document.querySelector<HTMLButtonElement>('.tab-panel.active .run-button')?.click()
+        else return
+      } else return
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  }, [active])
+
+  useEffect(() => {
+    if (inference.errors.length || apiError) setDockOpen(true)
+  }, [inference.errors.length, apiError])
+
+  const inspect = Boolean(selectedNode || selectedEdge) && centerView === 'model'
+
   return (
     <div className="model-workspace">
       <div className="workspace-toolbar">
-        <div className="workspace-toolbar-left">
-          <label className="model-name-field">
-            <span>模型</span>
-            <input
-              value={modelName}
-              maxLength={100}
-              onChange={(event) => setModelName(event.target.value)}
-              aria-label="模型名称"
-            />
-          </label>
+        <div className="toolbar file-actions">
+          <button onClick={() => setLoadOpen(true)} title="打开模型 (Ctrl+O)"><FolderOpen />打开</button>
+          <button onClick={() => setSaveOpen(true)} title="保存模型 (Ctrl+S)"><Save />保存</button>
+          <span className="divider" />
+          <button onClick={() => setEncapsulateOpen(true)} title="封装模型"><PackagePlus />封装模型</button>
+          <button onClick={() => void handleExport()} title="导出代码"><FileCode2 />导出代码</button>
+          <button onClick={clearCanvas} className="clear-action" title="清空画布" aria-label="清空画布"><Trash2 /></button>
+        </div>
+        <div className="toolbar launch-actions">
           <select
             className="template-select"
             value=""
@@ -659,26 +686,10 @@ function ModelWorkspaceInner({
               <option key={template.id} value={template.id}>{template.name}</option>
             ))}
           </select>
-          <div className="center-view-switch">
-            <button className={centerView === 'model' ? 'active' : ''} onClick={() => setCenterView('model')}>
-              模型
-            </button>
-            <button className={centerView === 'data' ? 'active' : ''} onClick={() => setCenterView('data')}>
-              数据
-            </button>
-          </div>
-        </div>
-
-        <div className="toolbar">
-          <button className="ghost-button" onClick={clearCanvas} title="清空画布">清空</button>
-          <button className="secondary-button" onClick={() => setLoadOpen(true)}>打开</button>
-          <button className="secondary-button" onClick={() => setSaveOpen(true)}>保存</button>
-          <button className="secondary-button" onClick={() => setEncapsulateOpen(true)}>封装模型</button>
-          <button className="secondary-button" onClick={() => void handleExport()}>导出代码</button>
           <button
             className="run-button"
             onClick={() => void handleRun()}
-            disabled={isRunning || inferring || !inference.valid || Boolean(dataset && !datasetCompatible)}
+            disabled={runDisabled}
             title={
               !inference.valid
                 ? '请先修复计算图错误'
@@ -691,14 +702,21 @@ function ModelWorkspaceInner({
                       : '使用随机示例 Tensor 执行真实 PyTorch 前向传播'
             }
           >
-            {isRunning ? <span className="spinner small" /> : <span className="play-icon">▶</span>}
-            {isRunning ? '运行中' : visualizeRequested ? '训练并可视化' : 'Run'}
+            {isRunning ? <span className="spinner small" /> : <Play fill="currentColor" />}
+            {isRunning ? '运行中' : visualizeRequested ? '训练并可视化' : '运行'}<kbd>Ctrl ↵</kbd>
           </button>
         </div>
       </div>
 
-      <div className="workspace">
+      <div className={`workspace ${libraryOpen ? '' : 'library-closed'}`}>
+        <nav className="tool-strip" aria-label="工具窗口">
+          <button title="资源库 (Alt+1)" aria-label="资源库" aria-pressed={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}><Blocks /></button>
+          <button title="查找资源 (Ctrl+K)" aria-label="查找资源" onClick={searchResources}><Search /></button>
+          <button title="数据预览" aria-label="数据预览" aria-pressed={centerView === 'data'} onClick={() => setCenterView(centerView === 'data' ? 'model' : 'data')}><Database /></button>
+          <button title="运行窗口 (Alt+4)" aria-label="运行窗口" aria-pressed={dockOpen} onClick={() => setDockOpen(!dockOpen)}><SquareTerminal /></button>
+        </nav>
         <UnifiedSidebar
+          hasTransformer={nodes.some((node) => MODULE_BY_TYPE[node.data.moduleType]?.category === 'Transformer')}
           expectedInputShape={expectedInputShape}
           dataMode={dataMode}
           dataset={dataset}
@@ -714,6 +732,23 @@ function ModelWorkspaceInner({
           onReuseCustomModel={handleReuseCustomModel}
         />
 
+        <div className={`editor ${dockOpen ? '' : 'dock-closed'}`}>
+          <div className="editor-head">
+            <div className="center-view-switch">
+              <button aria-pressed={centerView === 'model'} onClick={() => setCenterView('model')}><Workflow />模型</button>
+              <button aria-pressed={centerView === 'data'} onClick={() => setCenterView('data')}><Database />数据</button>
+            </div>
+            <span className="divider" />
+            <label className="model-name-field" title="重命名模型">
+              <input value={modelName} maxLength={100} onChange={(event) => setModelName(event.target.value)} aria-label="模型名称" />
+              <Pencil />
+            </label>
+            <button onClick={() => setDockOpen(true)} className={`canvas-status ${inferring ? 'checking' : inference.valid ? 'ok' : 'bad'}`}>
+              {inference.valid ? <CircleCheck /> : <CircleAlert />}
+              {inferring ? '校验中…' : inference.valid ? `计算图合法 · ${inference.parameterCount.toLocaleString()} 参数` : `${inference.errors.length} 个问题`}
+            </button>
+          </div>
+          <div className="editor-split">
         <main className="canvas-wrap">
           {centerView === 'model' ? (
           <ReactFlow<StudioNode, StudioEdge>
@@ -723,6 +758,8 @@ function ModelWorkspaceInner({
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onDrop={onDrop}
+            onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' }}
             onNodeClick={onNodeClick}
             onEdgeClick={onEdgeClick}
             onPaneClick={() => {
@@ -733,41 +770,24 @@ function ModelWorkspaceInner({
             onEdgesDelete={() => setSelectedEdgeId(null)}
             deleteKeyCode={['Backspace', 'Delete']}
             fitView
-            fitViewOptions={{ padding: 0.18 }}
-            minZoom={0.2}
+            fitViewOptions={{ padding: 0.07, maxZoom: 1.12 }}
+            minZoom={0.08}
             maxZoom={1.8}
             snapToGrid
             snapGrid={[16, 16]}
             defaultEdgeOptions={{
               type: 'smoothstep',
               markerEnd: { type: MarkerType.ArrowClosed },
-              style: { stroke: '#64748b', strokeWidth: 2 },
+              style: { stroke: '#8896ac', strokeWidth: 2 },
             }}
             colorMode="dark"
             proOptions={{ hideAttribution: false }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1.3} color="#2a3852" />
-            <Controls position="bottom-right" showInteractive={false} />
-            <MiniMap
-              position="bottom-left"
-              pannable
-              zoomable
-              nodeColor={(node) => MODULE_BY_TYPE[(node as StudioNode).data.moduleType]?.color ?? '#64748b'}
-              maskColor="rgba(5, 10, 20, 0.72)"
-            />
-            <Panel position="top-left" className="canvas-status-panel">
-              <div className={`canvas-status ${inferring ? 'checking' : inference.valid ? 'ok' : 'bad'}`}>
-                <span className="status-light" />
-                {inferring
-                  ? '正在推断 Tensor 形状…'
-                  : inference.valid
-                    ? `计算图合法 · 参数量 ${inference.parameterCount.toLocaleString()}`
-                    : `需要修复 ${inference.errors.length} 个问题`}
-              </div>
-              {inference.warnings.length > 0 && (
-                <div className="canvas-warning">{inference.warnings.length} 条非阻塞提醒</div>
-              )}
-            </Panel>
+            <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#43464d" />
+            <CanvasTools showMap={showMap} onMap={() => setShowMap(!showMap)} />
+            {showMap && <MiniMap position="bottom-left" pannable zoomable
+              nodeColor={(node) => MODULE_BY_TYPE[(node as StudioNode).data.moduleType]?.color ?? '#8896ac'}
+              maskColor="rgba(22, 23, 26, 0.65)" />}
           </ReactFlow>
           ) : (
             <DataWorkspace
@@ -783,8 +803,8 @@ function ModelWorkspaceInner({
           )}
         </main>
 
-        <aside className={`right-rail ${selectedNode || selectedEdge ? 'with-inspector' : ''}`}>
-          {(selectedNode || selectedEdge) && (
+          {inspect && <aside className="right-rail">
+            <button className="close-inspector" aria-label="关闭属性" onClick={() => { setSelectedNodeId(null); setSelectedEdgeId(null) }}><X /></button>
             <Inspector
               node={selectedNode}
               edge={selectedEdge}
@@ -792,34 +812,42 @@ function ModelWorkspaceInner({
               onChangeParam={changeParam}
               onDelete={deleteSelection}
             />
-          )}
+          </aside>}
+          </div>
           <RunPanel
+            open={dockOpen}
+            onToggle={() => setDockOpen(!dockOpen)}
+            sampleName={sampleDefinition?.filename}
+            onLoadSample={() => sampleDefinition && void handleLoadSampleData(sampleDefinition)}
+            uploading={uploadingData}
+            onData={() => setCenterView('data')}
+            onIssue={(issue) => {
+              setCenterView('model')
+              setSelectedNodeId(issue.nodeId ?? null)
+              setSelectedEdgeId(issue.edgeId ?? null)
+              if (issue.nodeId) requestAnimationFrame(() => void fitView({ nodes: [{ id: issue.nodeId! }], maxZoom: 1, duration: 180 }))
+            }}
             inference={inference}
             runResult={runResult}
             isRunning={isRunning}
             apiError={apiError}
             dataset={dataset}
             visualize={visualizeRequested}
-            onVisualizeChange={setVisualizeRequested}
+            onVisualizeChange={(value) => { setVisualizeRequested(value); setRunResult(null) }}
             epochs={visualizationEpochs}
             onEpochsChange={setVisualizationEpochs}
-            computeDevices={computeDevices}
+            computeInfo={computeInfo}
             computeDevice={computeDevice}
             onComputeDeviceChange={setComputeDevice}
           />
-        </aside>
+        </div>
       </div>
 
       <footer className="statusbar">
-        <span>{nodes.length} 个节点</span>
-        <span>{edges.length} 条连线</span>
-        <span className={inference.valid ? 'text-ok' : 'text-warn'}>
-          {inference.valid ? '图校验通过' : '图尚未通过校验'}
-        </span>
-        <span className={dataset && datasetCompatible ? 'text-ok' : ''}>
-          数据：{dataset ? `${dataset.filename} [${dataset.dataShape.join(', ')}]` : '随机示例'}
-        </span>
+        <span><Workflow /> {nodes.length} 节点 · {edges.length} 连线</span>
+        <span className={dataset && !datasetCompatible ? 'text-warn' : ''}><Database /> {dataset ? dataset.filename : '随机输入'}</span>
         <span className="statusbar-spacer" />
+        {native && <span className="native-status" title="已加载 Rust 表格和梯度加速扩展">Rust</span>}
         <span className={`backend-indicator ${health}`}>
           <span className="status-light" />
           {health === 'ok'
@@ -860,6 +888,29 @@ function ModelWorkspaceInner({
   )
 }
 
+
+function CanvasTools({ showMap, onMap }: { showMap: boolean; onMap: () => void }) {
+  const { zoom } = useViewport()
+  const { zoomOut, zoomIn, fitView, zoomTo } = useReactFlow()
+  const width = useStore((state) => state.width)
+  const height = useStore((state) => state.height)
+  // 仅画布尺寸改变后重新适配，平移、缩放和节点拖拽不触发。
+  useEffect(() => {
+    if (!width || !height) return
+    const timer = setTimeout(() => void fitView({ padding: 0.07, maxZoom: 1.12 }), 100)
+    return () => clearTimeout(timer)
+  }, [width, height, fitView])
+  return (
+    <Panel position="bottom-center" className="canvas-tools">
+      <button title="缩小" onClick={() => void zoomOut()}><Minus /></button>
+      <button title="实际大小" onClick={() => void zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+      <button title="放大" onClick={() => void zoomIn()}><Plus /></button>
+      <span className="divider" />
+      <button title="适应画布" onClick={() => void fitView({ padding: 0.07, maxZoom: 1.12, duration: 180 })}><Maximize /></button>
+      <button title="缩略图" aria-pressed={showMap} onClick={onMap}><Map /></button>
+    </Panel>
+  )
+}
 
 export default function ModelWorkspace(props: ModelWorkspaceProps) {
   return (

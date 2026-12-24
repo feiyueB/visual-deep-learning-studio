@@ -113,6 +113,7 @@ export interface RunResponse {
   errors: GraphError[]
   warnings: GraphError[]
   device?: string
+  deviceNotice?: string
   outputShape: number[] | null
   outputDtype?: string
   parameterCount: number
@@ -194,6 +195,7 @@ export interface ComputeDevice {
 
 export interface ComputeInfo {
   default: string
+  autoDevice: string | null
   parallelBackend: string
   devices: ComputeDevice[]
 }
@@ -223,6 +225,7 @@ export interface TrainingMetric {
 
 export interface GradientSnapshot {
   epoch: number
+  parameter: string
   layer: string
   shape: number[]
   image: string
@@ -241,6 +244,7 @@ export interface TrainingEvent {
   epochs?: number
   learningRate?: number
   device?: string
+  deviceNotice?: string
   threads?: number
   dataFilename?: string
   dataShape?: number[]

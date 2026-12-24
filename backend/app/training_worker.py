@@ -17,7 +17,7 @@ def main() -> None:
             payload["data_id"],
             epochs=int(payload["epochs"]),
             learning_rate=float(payload["learning_rate"]),
-            compute_device=payload.get("compute_device", "cpu"),
+            compute_device=payload.get("compute_device", "auto"),
         ):
             print(json.dumps(event, ensure_ascii=False), flush=True)
     except Exception as exc:  # pragma: no cover - surfaced to UI

@@ -92,7 +92,7 @@ export function inferGraph(graph: GraphPayload): Promise<InferenceResponse> {
 export function runGraph(
   graph: GraphPayload,
   dataId?: string | null,
-  computeDevice = 'cpu',
+  computeDevice = 'auto',
 ): Promise<RunResponse> {
   return request<RunResponse>('/api/run', {
     method: 'POST',
@@ -249,6 +249,7 @@ export function loadCustomModel(id: string): Promise<SavedCustomModel> {
 export function healthCheck(): Promise<{
   status: string
   torch: string | null
+  native: boolean
   python: string
 }> {
   return request('/api/health')

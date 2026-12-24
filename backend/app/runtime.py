@@ -15,8 +15,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .compute import cuda_devices
 from .graph_engine import build_node_config, infer_graph, parse_input_shape
 from .schemas import GraphDocument
+from .native import native
 
 
 class SwiGLUBlock(nn.Module):
@@ -41,194 +43,114 @@ class LearnablePositionalEncoding(nn.Module):
         return x + self.position[:, : x.shape[1], :]
 
 
-class DynamicGraphModel(nn.Module):
-    """A real nn.Module assembled from the visual graph's topological order."""
+class SelfAttention(nn.MultiheadAttention):
+    """将单输入注意力适配成普通计算图算子。"""
 
-    def __init__(self, graph: GraphDocument, topo: list[str], module_params: dict[str, dict[str, int]]):
-        super().__init__()
-        self.input_shape = (1,)
-        self.output_node_id = ""
-        node_by_id = {node.id: node for node in graph.nodes}
-        sources: dict[tuple[str, str], str] = {}
-        for edge in graph.edges:
-            source_handle = edge.sourceHandle or "out"
-            target_handle = edge.targetHandle or "in"
-            sources[(edge.target, target_handle)] = edge.source
-
-        self.ops = nn.ModuleDict()
-        self.module_labels: dict[str, str] = {}
-        self.specs: list[dict[str, Any]] = []
-
-        for index, node_id in enumerate(topo):
-            node = node_by_id.get(node_id)
-            if node is None:
-                continue
-            spec: dict[str, Any] = {"id": node_id, "type": node.type}
-            if node.type == "input":
-                shape = parse_input_shape(node.data.params.get("shape", "784"))
-                self.input_shape = (1, *shape)
-            elif node.type == "linear":
-                key = f"m{index}"
-                self.ops[key] = nn.Linear(**module_params[node_id])
-                self.module_labels[key] = f"Linear ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "conv2d":
-                key = f"m{index}"
-                self.ops[key] = nn.Conv2d(**module_params[node_id])
-                self.module_labels[key] = f"Conv2D ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "positional_encoding":
-                key = f"m{index}"
-                self.ops[key] = LearnablePositionalEncoding(**module_params[node_id])
-                self.module_labels[key] = f"PosEncoding ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "layer_norm":
-                key = f"m{index}"
-                self.ops[key] = nn.LayerNorm(**module_params[node_id])
-                self.module_labels[key] = f"LayerNorm ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type in {"relu", "gelu", "silu", "tanh", "sigmoid", "flatten"}:
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "swiglu":
-                key = f"m{index}"
-                self.ops[key] = SwiGLUBlock(**module_params[node_id])
-                self.module_labels[key] = f"SwiGLU ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "attention":
-                key = f"m{index}"
-                params = module_params[node_id]
-                self.ops[key] = nn.MultiheadAttention(
-                    embed_dim=params["embed_dim"],
-                    num_heads=params["num_heads"],
-                    dropout=params["dropout"],
-                    batch_first=True,
-                )
-                self.ops[key].causal_enabled = bool(params.get("causal", False))
-                self.module_labels[key] = f"Attention ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "encoder":
-                key = f"m{index}"
-                params = module_params[node_id]
-                self.ops[key] = nn.TransformerEncoderLayer(
-                    d_model=params["embed_dim"],
-                    nhead=params["num_heads"],
-                    dim_feedforward=params["ff_dim"],
-                    dropout=params["dropout"],
-                    activation="gelu",
-                    batch_first=True,
-                    norm_first=True,
-                )
-                self.module_labels[key] = f"Encoder ({node_id})"
-                spec["module"] = key
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type == "decoder":
-                key = f"m{index}"
-                params = module_params[node_id]
-                self.ops[key] = nn.TransformerDecoderLayer(
-                    d_model=params["embed_dim"],
-                    nhead=params["num_heads"],
-                    dim_feedforward=params["ff_dim"],
-                    dropout=params["dropout"],
-                    activation="gelu",
-                    batch_first=True,
-                    norm_first=True,
-                )
-                self.module_labels[key] = f"Decoder ({node_id})"
-                spec["module"] = key
-                spec["source_tgt"] = sources[(node_id, "tgt")]
-                spec["source_memory"] = sources[(node_id, "memory")]
-            elif node.type == "add":
-                spec["source_a"] = sources[(node_id, "a")]
-                spec["source_b"] = sources[(node_id, "b")]
-            elif node.type == "output":
-                self.output_node_id = node_id
-                spec["source"] = sources[(node_id, "in")]
-            elif node.type in {"loss", "optimizer"}:
-                continue
-            self.specs.append(spec)
-
-        if not self.output_node_id:
-            raise ValueError("图中缺少 Output 节点。")
+    def __init__(self, embed_dim: int, num_heads: int, dropout: float, causal: bool = False):
+        super().__init__(embed_dim, num_heads, dropout=dropout, batch_first=True)
+        self.causal = causal
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        values: dict[str, torch.Tensor] = {}
-        for spec in self.specs:
-            node_id = spec["id"]
-            node_type = spec["type"]
-            if node_type == "input":
-                values[node_id] = x
-            elif node_type == "linear":
-                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
-            elif node_type == "conv2d":
-                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
-            elif node_type == "relu":
-                values[node_id] = F.relu(values[spec["source"]])
-            elif node_type == "gelu":
-                values[node_id] = F.gelu(values[spec["source"]])
-            elif node_type == "silu":
-                values[node_id] = F.silu(values[spec["source"]])
-            elif node_type == "tanh":
-                values[node_id] = torch.tanh(values[spec["source"]])
-            elif node_type == "sigmoid":
-                values[node_id] = torch.sigmoid(values[spec["source"]])
-            elif node_type == "swiglu":
-                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
-            elif node_type == "positional_encoding":
-                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
-            elif node_type == "layer_norm":
-                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
-            elif node_type == "attention":
-                source = values[spec["source"]]
-                attention_op = self.ops[spec["module"]]
-                if getattr(attention_op, "causal_enabled", False):
-                    length = source.shape[1]
-                    causal_mask = torch.triu(
-                        torch.ones(length, length, dtype=torch.bool, device=source.device),
-                        diagonal=1,
-                    )
-                    attended, _ = attention_op(
-                        source, source, source, need_weights=False, attn_mask=causal_mask
+        mask = None
+        if self.causal:
+            length = x.shape[1]
+            mask = torch.ones(length, length, dtype=torch.bool, device=x.device).triu_(1)
+        return super().forward(x, x, x, need_weights=False, attn_mask=mask)[0]
+
+
+_LAYERS = {
+    "linear": (nn.Linear, "Linear"),
+    "conv2d": (nn.Conv2d, "Conv2D"),
+    "positional_encoding": (LearnablePositionalEncoding, "PosEncoding"),
+    "layer_norm": (nn.LayerNorm, "LayerNorm"),
+    "swiglu": (SwiGLUBlock, "SwiGLU"),
+    "attention": (SelfAttention, "Attention"),
+}
+_FUNCTIONS = {
+    "relu": F.relu, "gelu": F.gelu, "silu": F.silu, "tanh": torch.tanh,
+    "sigmoid": torch.sigmoid, "flatten": nn.Flatten(start_dim=1), "add": torch.add,
+}
+
+
+class DynamicGraphModel(nn.Module):
+    """构建时解析端口和算子，前向时仅传递张量。"""
+
+    def __init__(self, graph: GraphDocument, topo: list[str], module_params: dict[str, dict[str, Any]]):
+        super().__init__()
+        self.ops = nn.ModuleDict()
+        self.module_labels: dict[str, str] = {}
+        nodes = {node.id: node for node in graph.nodes}
+        sources = {(e.target, e.targetHandle or "in"): e.source for e in graph.edges}
+        slots: dict[str, int] = {}
+        calls = []
+        output = None
+        for index, node_id in enumerate(topo):
+            node = nodes[node_id]
+            kind = node.type
+            if kind in {"loss", "optimizer"}:
+                continue
+            if kind == "input":
+                self.input_shape = (1, *parse_input_shape(node.data.params.get("shape", "784")))
+                slots[node_id] = 0
+                continue
+            if kind == "output":
+                output = slots[sources[node_id, "in"]]
+                continue
+
+            ports = {"add": ("a", "b"), "decoder": ("tgt", "memory")}.get(kind, ("in",))
+            inputs = [slots[sources[node_id, port]] for port in ports]
+            if kind in _FUNCTIONS:
+                op = _FUNCTIONS[kind]
+            else:
+                params = module_params[node_id]
+                if kind in {"encoder", "decoder"}:
+                    label = kind.title()
+                    layer = nn.TransformerEncoderLayer if kind == "encoder" else nn.TransformerDecoderLayer
+                    op = layer(
+                        d_model=params["embed_dim"], nhead=params["num_heads"],
+                        dim_feedforward=params["ff_dim"], dropout=params["dropout"],
+                        activation="gelu", batch_first=True, norm_first=True,
                     )
                 else:
-                    attended, _ = attention_op(
-                        source, source, source, need_weights=False
-                    )
-                values[node_id] = attended
-            elif node_type == "encoder":
-                values[node_id] = self.ops[spec["module"]](values[spec["source"]])
-            elif node_type == "decoder":
-                values[node_id] = self.ops[spec["module"]](
-                    values[spec["source_tgt"]],
-                    values[spec["source_memory"]],
-                )
-            elif node_type == "flatten":
-                values[node_id] = torch.flatten(values[spec["source"]], start_dim=1)
-            elif node_type == "add":
-                values[node_id] = values[spec["source_a"]] + values[spec["source_b"]]
-            elif node_type == "output":
-                values[node_id] = values[spec["source"]]
-        return values[self.output_node_id]
+                    factory, label = _LAYERS[kind]
+                    op = factory(**params)
+                key = f"m{index}"
+                self.ops[key] = op
+                self.module_labels[key] = f"{label} ({node_id})"
+            calls.append((op, inputs))
+            slots[node_id] = len(calls)
+
+        if output is None:
+            raise ValueError("图中缺少 Output 节点。")
+        self.plan = native.ExecutionPlan(calls, output) if native else None
+        self.calls = [] if native else calls
+        self.output = output
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.plan is not None:
+            return self.plan(x)
+        values = [x]
+        for op, inputs in self.calls:
+            values.append(op(*(values[i] for i in inputs)))
+        return values[self.output]
 
 
 def _tensor_summary(tensor: torch.Tensor, preview: int = 10) -> dict[str, Any]:
-    flat = tensor.detach().cpu().reshape(-1)
+    flat = tensor.detach().reshape(-1)
     count = flat.numel()
-    sample = flat[:preview].tolist()
-    sample = [round(float(value), 6) for value in sample]
+    # 在计算设备上汇总，只读回三个统计量和少量预览值。
+    low = high = mean = None
+    if count:
+        stats = torch.stack((*torch.aminmax(flat), flat.mean()))
+        low, high, mean = (round(value, 6) for value in stats.tolist())
     return {
         "shape": list(tensor.shape),
         "dtype": str(tensor.dtype).replace("torch.", ""),
         "elements": int(count),
-        "min": round(float(flat.min().item()), 6) if count else None,
-        "max": round(float(flat.max().item()), 6) if count else None,
-        "mean": round(float(flat.mean().item()), 6) if count else None,
-        "preview": sample,
+        "min": low,
+        "max": high,
+        "mean": mean,
+        "preview": [round(value, 6) for value in flat[:preview].tolist()],
     }
 
 
@@ -253,8 +175,9 @@ def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, A
     last_dim = int(output.shape[-1]) if output.dim() > 1 else 0
 
     if output.dim() == 3 and last_dim > 1:
-        probabilities = torch.softmax(output, dim=-1)
+        probabilities = torch.softmax(output[:2, :4], dim=-1)
         confidence, predicted = probabilities.max(dim=-1)
+        confidence, predicted = confidence.tolist(), predicted.tolist()
         names = [f"token_{index}" for index in range(last_dim)]
         preview = []
         for sample_index in range(min(batch_size, 2)):
@@ -262,8 +185,8 @@ def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, A
                 item = {
                     "sampleIndex": sample_index,
                     "sequencePosition": position,
-                    "predictedClass": names[int(predicted[sample_index, position])],
-                    "confidence": round(float(confidence[sample_index, position].item()), 6),
+                    "predictedClass": names[predicted[sample_index][position]],
+                    "confidence": round(confidence[sample_index][position], 6),
                 }
                 if labels and sample_index < len(labels):
                     item["actualLabel"] = labels[sample_index]
@@ -277,15 +200,16 @@ def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, A
         }
 
     if last_dim > 1:
-        probabilities = torch.softmax(output.reshape(batch_size, -1), dim=1)
+        probabilities = torch.softmax(output.reshape(batch_size, -1)[:8], dim=1)
         confidence, predicted = probabilities.max(dim=1)
+        confidence, predicted = confidence.tolist(), predicted.tolist()
         names = _class_names(labels, last_dim)
         preview = []
         for index in range(min(batch_size, 8)):
             item = {
                 "sampleIndex": index,
-                "predictedClass": names[int(predicted[index])],
-                "confidence": round(float(confidence[index].item()), 6),
+                "predictedClass": names[predicted[index]],
+                "confidence": round(confidence[index], 6),
             }
             if labels and index < len(labels):
                 item["actualLabel"] = labels[index]
@@ -298,12 +222,12 @@ def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, A
             "preview": preview,
         }
 
-    values = output.detach().cpu().reshape(-1)
+    values = output.detach().reshape(-1)[:8].tolist()
     preview = []
-    for index in range(min(len(values), 8)):
+    for index, value in enumerate(values):
         item: dict[str, Any] = {
             "sampleIndex": index,
-            "prediction": round(float(values[index].item()), 6),
+            "prediction": round(value, 6),
         }
         if labels and index < len(labels):
             item["actualLabel"] = labels[index]
@@ -311,7 +235,7 @@ def _task_preview(output: torch.Tensor, labels: list[Any] | None) -> dict[str, A
     return {
         "type": "regression",
         "name": "回归",
-        "outputValues": int(values.numel()),
+        "outputValues": output.numel(),
         "preview": preview,
     }
 
@@ -345,28 +269,33 @@ def _uploaded_tensor(
     return tensor, source
 
 
-def resolve_device(compute_device: str = "cpu") -> torch.device:
+def resolve_device(compute_device: str = "auto", notices: list[str] | None = None) -> torch.device:
+    """只在启动时自动回退，显式选择的 GPU 必须通过自检。"""
     if compute_device == "cpu":
         return torch.device("cpu")
-    if compute_device == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if compute_device == "cuda" or compute_device.startswith("cuda:"):
-        if not torch.cuda.is_available():
-            raise ValueError("当前环境没有可用的 CUDA 设备，请选择本地 CPU。")
-        if compute_device.startswith("cuda:"):
-            try:
-                index = int(compute_device.split(":", 1)[1])
-                torch.cuda.get_device_properties(index)
-            except (ValueError, RuntimeError) as exc:
-                raise ValueError(f"CUDA 设备 {compute_device} 不可用。") from exc
-        return torch.device(compute_device)
-    raise ValueError(f"不支持的计算设备：{compute_device}")
+    index = None
+    if compute_device.startswith("cuda:") and compute_device[5:].isdecimal():
+        index = int(compute_device[5:])
+    elif compute_device not in {"auto", "cuda"}:
+        raise ValueError(f"不支持的计算设备：{compute_device}")
+
+    failures = []
+    for candidate in cuda_devices(torch, index):
+        if candidate["available"]:
+            return torch.device(candidate["id"])
+        failures.append(candidate["detail"])
+    reason = " ".join(failures)
+    if compute_device != "auto":
+        raise ValueError(f"CUDA 设备 {compute_device} 不可用。{reason}")
+    if notices is not None:
+        notices.append(f"已自动使用 CPU。{reason}")
+    return torch.device("cpu")
 
 
 def execute_graph(
     graph: GraphDocument,
     uploaded_data: dict[str, Any] | None = None,
-    compute_device: str = "cpu",
+    compute_device: str = "auto",
 ) -> dict[str, Any]:
     """Validate, build and execute a real PyTorch forward pass."""
     inference = infer_graph(graph)
@@ -385,8 +314,9 @@ def execute_graph(
 
     topo, module_params = build_node_config(graph, inference)
     started = time.perf_counter()
+    notices: list[str] = []
     try:
-        device = resolve_device(compute_device)
+        device = resolve_device(compute_device, notices)
     except ValueError as exc:
         return {
             "success": False,
@@ -434,7 +364,7 @@ def execute_graph(
     with torch.inference_mode():
         output = model(input_tensor)
     if device.type == "cuda":
-        torch.cuda.synchronize()
+        torch.cuda.synchronize(device)
     elapsed_ms = round((time.perf_counter() - forward_started) * 1000, 3)
     total_ms = round((time.perf_counter() - started) * 1000, 3)
     parameter_count = sum(parameter.numel() for parameter in model.parameters())
@@ -447,6 +377,7 @@ def execute_graph(
         "errors": [],
         "warnings": inference["warnings"],
         "device": str(device),
+        "deviceNotice": " ".join(notices),
         "outputShape": list(output.shape),
         "outputDtype": str(output.dtype).replace("torch.", ""),
         "parameterCount": int(parameter_count),

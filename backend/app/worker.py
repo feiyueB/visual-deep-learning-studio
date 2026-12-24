@@ -31,7 +31,7 @@ def main() -> None:
         result = execute_graph(
             graph,
             uploaded_data=uploaded_data,
-            compute_device=payload.get("compute_device", "cpu"),
+            compute_device=payload.get("compute_device", "auto"),
         )
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
     except Exception as exc:  # pragma: no cover - exercised through API errors

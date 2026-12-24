@@ -1,7 +1,15 @@
-import type { ComputeDevice, DatasetInfo, InferenceResponse, RunResponse } from '../types'
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Cpu, Database, FileSpreadsheet, SquareTerminal } from 'lucide-react'
+import type { ComputeInfo, DatasetInfo, GraphError, InferenceResponse, RunResponse } from '../types'
 import { formatShape } from '../lib/modules'
 
 interface RunPanelProps {
+  open: boolean
+  onToggle: () => void
+  sampleName?: string
+  uploading: boolean
+  onLoadSample: () => void
+  onData: () => void
+  onIssue: (issue: GraphError) => void
   inference: InferenceResponse
   runResult: RunResponse | null
   isRunning: boolean
@@ -11,12 +19,13 @@ interface RunPanelProps {
   onVisualizeChange: (value: boolean) => void
   epochs: number
   onEpochsChange: (value: number) => void
-  computeDevices: ComputeDevice[]
+  computeInfo?: ComputeInfo | null
   computeDevice: string
   onComputeDeviceChange: (value: string) => void
 }
 
 export function RunPanel({
+  open, onToggle, sampleName, uploading, onLoadSample, onData, onIssue,
   inference,
   runResult,
   isRunning,
@@ -26,72 +35,62 @@ export function RunPanel({
   onVisualizeChange,
   epochs,
   onEpochsChange,
-  computeDevices,
+  computeInfo,
   computeDevice,
   onComputeDeviceChange,
 }: RunPanelProps) {
+  const automatic = computeDevice === 'auto'
+  const target = automatic ? computeInfo?.autoDevice : computeDevice
+  const device = computeInfo?.devices.find((item) => item.id === target)
+  const unavailable = computeInfo?.devices.find((item) => !item.available)
+  const detail = automatic && target === 'cpu'
+    ? unavailable?.detail
+    : device?.detail ?? unavailable?.detail
+
   return (
     <section className="run-panel panel">
-      <div className="panel-heading run-heading">
-        <div>
-          <span className="eyebrow">EXECUTION</span>
-          <h2>运行与诊断</h2>
-        </div>
-        <span className={`validation-badge ${inference.valid ? 'ok' : 'bad'}`}>
-          {inference.valid ? '图合法' : `${inference.errors.length} 个问题`}
-        </span>
-      </div>
-
-      <div className="run-panel-body">
+      <button className="run-heading" onClick={onToggle} aria-expanded={open} title="展开或收起运行窗口 (Alt+4)">
+        <SquareTerminal /> 运行
+        {inference.errors.length > 0 && <span className="error-count">{inference.errors.length} 个问题</span>}
+        {inference.warnings.length > 0 && <span className="warning-count">{inference.warnings.length} 条提醒</span>}
+        <span className="statusbar-spacer" />
+        {isRunning && '正在推理…'}
+        {open ? <ChevronDown /> : <ChevronUp />}
+      </button>
+      {open && <div className="run-panel-body">
         <div className="run-options-card">
-          <label className="visualize-toggle-row">
-            <input
-              type="checkbox"
-              checked={visualize}
-              onChange={(event) => onVisualizeChange(event.target.checked)}
-            />
-            <span className="toggle-copy">
-              <strong>运行后打开实时可视化标签页</strong>
-              <small>真实训练并查看 Loss、Accuracy/R² 和权重梯度热力图</small>
-            </span>
-          </label>
-          {visualize && (
-            <div className="visualization-options">
-              <label>
-                <span>训练 Epochs</span>
-                <input
-                  type="number"
-                  min={2}
-                  max={100}
-                  value={epochs}
-                  onChange={(event) => onEpochsChange(Math.max(2, Math.min(100, Number(event.target.value) || 2)))}
-                />
-              </label>
-              <span className="learning-rate-note">Adam · lr 0.05</span>
-            </div>
-          )}
           <label className="compute-selector">
-            <span>计算设备</span>
-            <select value={computeDevice} onChange={(event) => onComputeDeviceChange(event.target.value)}>
-              {computeDevices.map((device) => (
-                <option key={device.id} value={device.id} disabled={!device.available}>
+            <span><Cpu /> 计算设备</span>
+            <select value={computeDevice} disabled={isRunning} onChange={(event) => onComputeDeviceChange(event.target.value)}>
+              <option value="auto">自动{computeInfo?.autoDevice ? ' · ' + computeInfo.autoDevice : '（优先 CUDA）'}</option>
+              {!computeInfo && <option value="cpu">CPU</option>}
+              {computeInfo?.devices.map((device) => (
+                <option key={device.id} value={device.id} disabled={!device.available} title={device.detail}>
                   {device.label}{device.available ? '' : '（不可用）'}
                 </option>
               ))}
             </select>
           </label>
-          {visualize && (!dataset || dataset.labelCount < 2) && (
-            <div className="inline-message warning">
-              实时训练可视化需要至少 2 条带标签数据。请在左侧数据库上传带标签的 CSV。
-            </div>
-          )}
-          {visualize && (
-            <div className="training-config-note">
-              Loss / Optimizer 由模型图中的训练配置节点决定；未放置时自动使用 CrossEntropy/MSE 和 Adam。
-            </div>
-          )}
+          <div className="compute-detail" role="status">
+            {computeInfo === undefined ? '正在检测后端设备…'
+              : computeInfo === null ? '设备列表获取失败，运行时会按所选模式检查设备。'
+              : <>
+                  {device?.id.startsWith('cuda:') && <strong>{device.label}</strong>}
+                  {detail}
+                </>}
+          </div>
+          <div className="mode-row">
+            <label className="visualize-toggle-row">
+              <input type="checkbox" checked={visualize} onChange={(event) => onVisualizeChange(event.target.checked)} />
+              <span>训练并可视化</span>
+            </label>
+            {visualize && <label className="visualization-options">
+              Epochs <input type="number" min={2} max={100} value={epochs}
+                onChange={(event) => onEpochsChange(Math.max(2, Math.min(100, Number(event.target.value) || 2)))} />
+            </label>}
+          </div>
         </div>
-
+        <div className="run-console" aria-live="polite">
         {isRunning && (
           <div className="running-state">
             <span className="spinner" />
@@ -110,31 +109,36 @@ export function RunPanel({
 
         {!isRunning && inference.errors.length > 0 && (
           <div className="diagnostic-list">
-            {inference.errors.slice(0, 5).map((error, index) => (
-              <div className="diagnostic-item error" key={`${error.message}-${index}`}>
+            {inference.errors.map((error, index) => (
+              <button className="diagnostic-item error" onClick={() => onIssue(error)} key={`${error.message}-${index}`}>
                 <span className="diagnostic-index">!</span>
                 <span>{error.message}</span>
-              </div>
+              </button>
             ))}
-            {inference.errors.length > 5 && (
-              <small>还有 {inference.errors.length - 5} 个问题，请查看各节点上的红色提示。</small>
-            )}
           </div>
         )}
 
         {!isRunning && inference.valid && !runResult && (
           <div className="ready-state">
-            <div className="ready-icon">▶</div>
-            <div>
-              <strong>计算图已通过校验</strong>
-              <span>
-                {dataset
-                  ? `已选择导入数据 ${dataset.filename}（${dataset.batchSize} 条）。点击 Run 使用真实样本推理。`
-                  : '当前没有导入数据，点击 Run 将使用随机示例 Tensor。参数量约 ' + inference.parameterCount.toLocaleString() + '。'}
-              </span>
+            <div className="ready-line">
+              {visualize && (!dataset || dataset.labelCount < 2)
+                ? <><CircleAlert /> 训练需要至少两条带标签的数据</>
+                : <><CircleCheck /> {visualize ? '可以开始训练' : '准备就绪'}</>}
             </div>
+            <div className="source-line">
+              <Database /> 输入数据
+              <span>{dataset ? `${dataset.filename} · ${dataset.batchSize} 条样本` : '随机张量'}</span>
+            </div>
+            {dataset
+              ? <button className="text-button" onClick={onData}><FileSpreadsheet /> 查看数据</button>
+              : sampleName && <button className="text-button" disabled={uploading} onClick={onLoadSample}>
+                <FileSpreadsheet /> {uploading ? '加载中…' : `加载示例数据  ${sampleName}`}
+              </button>}
           </div>
         )}
+        {inference.warnings.map((warning, index) => (
+          <button className="diagnostic-item warning" key={index} onClick={() => onIssue(warning)}>{warning.message}</button>
+        ))}
 
         {runResult && !isRunning && (
           <div className={`run-result ${runResult.success ? 'success' : 'error'}`}>
@@ -144,6 +148,7 @@ export function RunPanel({
               </span>
               {runResult.success && <span className="device-badge">{runResult.device}</span>}
             </div>
+            {runResult.deviceNotice && <div className="inline-message warning">{runResult.deviceNotice}</div>}
             {runResult.dataNotice && (
               <div className={`data-source-banner ${runResult.inputSource ?? 'random'}`}>
                 <span className="data-source-icon">{runResult.inputSource === 'imported' ? 'DATA' : 'RAND'}</span>
@@ -233,7 +238,8 @@ export function RunPanel({
             )}
           </div>
         )}
-      </div>
+        </div>
+      </div>}
     </section>
   )
 }

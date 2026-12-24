@@ -18,6 +18,7 @@ interface TrainingStart {
   lossName: string
   optimizerName: string
   device: string
+  deviceNotice?: string
   threads: number
   dataFilename: string
   dataShape: number[]
@@ -34,8 +35,8 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
   const [status, setStatus] = useState<RunStatus>('connecting')
   const [startInfo, setStartInfo] = useState<TrainingStart | null>(null)
   const [metrics, setMetrics] = useState<TrainingMetric[]>([])
-  const [latestGradients, setLatestGradients] = useState<GradientSnapshot[]>([])
   const [gradientHistory, setGradientHistory] = useState<GradientHistoryItem[]>([])
+  const latestGradients = gradientHistory.at(-1)?.gradients ?? []
   const [error, setError] = useState<string | null>(null)
   const [elapsedMs, setElapsedMs] = useState(0)
   const controllerRef = useRef<AbortController | null>(null)
@@ -59,6 +60,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           lossName: event.lossName ?? 'AutoLoss',
           optimizerName: event.optimizerName ?? 'Adam',
           device: event.device ?? payload.computeDevice,
+          deviceNotice: event.deviceNotice,
           threads: event.threads ?? 1,
           dataFilename: event.dataFilename ?? payload.dataFilename,
           dataShape: event.dataShape ?? payload.dataShape,
@@ -73,7 +75,6 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           mae: event.metrics.mae,
         }
         setMetrics((current) => [...current, metric])
-        setLatestGradients(event.gradients ?? [])
         setGradientHistory((current) => [
           ...current.slice(-7),
           { epoch: event.epoch!, gradients: event.gradients ?? [] },
@@ -134,11 +135,9 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
     <div className="visualization-workspace">
       <header className="visualization-header">
         <div>
-          <span className="eyebrow">LIVE TRAINING VISUALIZATION</span>
           <h1>训练可视化 · {payload.modelName}</h1>
           <p>
-            真实反向传播 · {payload.dataFilename} · {payload.computeLabel} · Loss 与
-            {taskType !== 'regression' ? ' Accuracy' : ' R²'} 实时曲线 · 权重梯度热力图
+            {payload.dataFilename} · {startInfo?.device ?? payload.computeLabel} · {startInfo?.optimizerName ?? '正在初始化'}
           </p>
         </div>
         <div className="visualization-status-wrap">
@@ -160,6 +159,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
       </header>
 
       <div className="visualization-scroll">
+        {startInfo?.deviceNotice && <div className="inline-message warning">{startInfo.deviceNotice}</div>}
         {error && <div className="inline-message error"><strong>可视化训练错误</strong><span>{error}</span></div>}
 
         <div className="viz-progress-card">
@@ -172,7 +172,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
             <VizStartStat label="数据" value={startInfo?.dataFilename ?? payload.dataFilename} />
             <VizStartStat label="输入形状" value={startInfo ? `[${startInfo.inputShape.join(', ')}]` : `[${payload.dataShape.join(', ')}]`} />
             <VizStartStat label="Batch" value={String(startInfo?.batchSize ?? payload.dataShape[0] ?? '—')} />
-            <VizStartStat label="设备" value={`${startInfo?.device ?? payload.computeDevice} · ${startInfo?.threads ?? '—'} 线程`} />
+            <VizStartStat label="设备" value={startInfo?.device === 'cpu' ? `CPU · ${startInfo.threads} 线程` : startInfo?.device ?? payload.computeLabel} />
             <VizStartStat label="参数量" value={(startInfo?.parameterCount ?? 0).toLocaleString()} />
             <VizStartStat label="学习率" value={String(startInfo?.learningRate ?? payload.learningRate)} />
             <VizStartStat label="Loss" value={startInfo?.lossName ?? '—'} />
@@ -202,14 +202,14 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
             title="Loss 随时间变化"
             subtitle="每个 epoch 的训练损失"
             points={lossPoints}
-            color="#f97316"
+            color="#e5a560"
             formatValue={(value) => value.toFixed(5)}
           />
           <MetricChart
             title={`${taskType !== 'regression' ? 'Accuracy' : 'R²'} 随时间变化`}
             subtitle={taskType === 'language_model' ? '下一 Token 预测准确率' : taskType === 'classification' ? '当前数据上的分类准确率' : '当前数据上的回归 R²'}
             points={scorePoints}
-            color="#22c55e"
+            color="#62c994"
             domain={taskType === 'classification' ? [0, 1] : undefined}
             formatValue={(value) => taskType !== 'regression' ? `${(value * 100).toFixed(1)}%` : value.toFixed(4)}
           />
@@ -226,7 +226,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           {latestGradients.length > 0 ? (
             <div className="gradient-grid">
               {latestGradients.map((gradient) => (
-                <div className="gradient-card" key={`${gradient.layer}-${gradient.epoch}`}>
+                <div className="gradient-card" key={gradient.parameter} title={gradient.parameter}>
                   <img src={gradient.image} alt={`${gradient.layer} 梯度热力图`} />
                   <div>
                     <strong>{gradient.layer}</strong>
@@ -252,7 +252,7 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
                   <div className="gradient-history-item" key={item.epoch}>
                     <div className="history-thumbs">
                       {item.gradients.map((gradient) => (
-                        <img key={`${item.epoch}-${gradient.layer}`} src={gradient.image} alt={`Epoch ${item.epoch} ${gradient.layer}`} />
+                        <img key={gradient.parameter} src={gradient.image} alt={`Epoch ${item.epoch} ${gradient.layer}`} />
                       ))}
                     </div>
                     <span>E{item.epoch}</span>
@@ -336,7 +336,7 @@ function MetricChart({
       <div className="metric-chart-heading">
         <div>
           <strong>{title}</strong>
-          <span>{subtitle}</span>
+          <p>{subtitle}</p>
         </div>
         <code>{points.length ? formatValue(points.at(-1)!.y) : '—'}</code>
       </div>

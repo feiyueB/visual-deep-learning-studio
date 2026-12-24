@@ -18,10 +18,11 @@ EXECUTION_TIMEOUT_SECONDS = 15
 def execute_graph_isolated(
     graph: GraphDocument,
     data_id: str | None = None,
-    compute_device: str = "cpu",
+    compute_device: str = "auto",
 ) -> dict[str, Any]:
     """Execute a graph in a separate Python process with a hard timeout."""
     env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONPATH"] = str(BACKEND_DIR) + os.pathsep + env.get("PYTHONPATH", "")
     payload = {
         "graph": graph.model_dump(mode="json"),
@@ -32,7 +33,7 @@ def execute_graph_isolated(
         completed = subprocess.run(
             [sys.executable, "-m", "app.worker"],
             input=json.dumps(payload, ensure_ascii=False),
-            text=True,
+            encoding="utf-8",
             capture_output=True,
             cwd=str(BACKEND_DIR),
             env=env,

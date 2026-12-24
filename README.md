@@ -1,6 +1,6 @@
 # Visual Deep Learning Studio
 
-一个模块化的深度学习可视化工作台：像搭积木一样拖拽节点、连接模块，点击 **Run** 后由 Python + PyTorch 执行**真实的前向传播**，并展示 Tensor 形状、参数量、运行状态和错误解释。
+在中央画布搭建神经网络，点击 **运行** 查看真实的 PyTorch 推理结果。勾选 **训练并可视化** 可逐轮观察损失、准确率和梯度热力图。
 
 
 
@@ -21,7 +21,7 @@
 - **后端形状推断**：自动计算每个节点输入/输出形状，按 PyTorch 规则检查 Linear、Conv2D、Add 等模块。
 - **中文错误解释**：例如把 784 维向量接到 Conv2D 时，会明确指出需要 `[batch, C, H, W]` 4D 输入，而不是只报 Python traceback。
 - **真实 PyTorch 执行**：后端用结构化计算图动态组装真实 `torch.nn.Module`，在独立子进程中运行 `forward`。不是静态演示、没有写死结果。
-- **真实数据输入（数据与模型分开显示）**：右侧“数据”面板独立于模型画布和节点参数面板。
+- **真实数据输入（数据与模型分开显示）**：从左侧数据库加载示例或上传文件，在画布上方切换“模型”和“数据”。
 - **Linear 数据导入**：支持 `.csv` 和 `.npy`，支持多样本 batch、自动识别表头与标签列。
 - **Conv2D 图片导入**：支持 PNG/JPEG/WebP/BMP，按 Input 节点的 `[C,H,W]` 自动灰度/RGB 转换、缩放和归一化。
 - **数据预览**：上传后显示文件名、数据形状、单样本形状、batch、标签、数值表格、标签预览和图片缩略图。
@@ -30,9 +30,9 @@
 - **Nano-GPT 示例**：one-hot token → 可学习位置编码 → 两层因果 Attention + LayerNorm + SwiGLU 残差块 → LM Head；支持真实 next-token 前向与流式训练可视化。
 - **运行结果面板**：显示输入/输出形状、batch、参数量、设备、前向耗时、数据来源、分类/回归预测预览和输出统计。
 - **导入数据标识**：使用上传数据运行时明确显示“当前使用的是导入数据。”。
-- **实时训练可视化**：可选择在 Run 时新建可视化标签页，实时显示每个 epoch 的 Loss、Accuracy（分类/next-token）或 R²/MAE（回归），以及真实反向传播得到的权重梯度热力图、梯度范数和历史快照。
+- **实时训练可视化**：可在独立标签页实时显示每个 epoch 的 Loss、Accuracy（分类/next-token）或 R²/MAE（回归），以及真实反向传播得到的权重梯度热力图、梯度范数和历史快照。
 - **Loss / Optimizer 配置节点**：CrossEntropy、MSE、L1、Huber、Next Token；Adam、AdamW、SGD、RMSprop。训练会读取图中的配置节点。
-- **计算设备选择**：自动探测本机 CPU/CUDA。检测到 CUDA 时可选具体 GPU（如 `cuda:0`），普通推理和训练都会在所选设备上执行；不可用时明确禁用。当前开发机为 CPU 环境，CUDA 代码路径已实现但未在真实 GPU 上验证。
+- **计算设备选择**：推理和训练默认使用后端第一张通过运算自检的 CUDA 显卡。没有可用显卡时自动使用 CPU 并说明原因，也可以手动选择 CPU 或指定 GPU。
 - **保存/重新打开**：模型图保存到服务端 `data/models/`，可从“打开”列表重新加载；数据与模型分开保存。
 - **PyTorch 代码导出**：生成可独立运行的 `.py` 文件，同时写入 `data/exports/` 并提供下载。
 - **内置中文字体子集**：不依赖用户系统是否安装中文字体。
@@ -42,7 +42,7 @@
 
 - 前端：React 19 + TypeScript + Vite + React Flow (`@xyflow/react`)
 - 后端：Python 3.14 + FastAPI + Pydantic
-- 模型执行：PyTorch 2.14.1 CPU
+- Rust 扩展通过 PyO3 加速 CSV、计算图调度和梯度快照，PyTorch 负责 CPU / CUDA 算子和自动微分
 - 数据处理：NumPy + Pillow + python-multipart
 - 实时流：FastAPI StreamingResponse + NDJSON + 独立 PyTorch 训练子进程
 - 测试：pytest + FastAPI TestClient + Playwright 无头 Chromium
@@ -52,7 +52,11 @@
 ```text
 .
 ├── backend/
+│   ├── setup_backend.py        # 配置项目虚拟环境并验证 PyTorch
+│   ├── build_native.py         # 编译并验证本地 Rust 扩展
+│   ├── native/src/             # CSV 解析、张量生命周期管理和梯度热力图
 │   ├── app/
+│   │   ├── native.py           # 加载可选的 Rust 扩展
 │   │   ├── main.py              # FastAPI 路由、静态前端托管
 │   │   ├── module_registry.py   # 模块定义/参数元数据/端口规则
 │   │   ├── graph_engine.py      # 图校验与 Tensor 形状推断
@@ -68,7 +72,7 @@
 │   │   ├── storage.py           # 模型 JSON 保存/加载
 │   │   ├── worker.py            # PyTorch 子进程入口
 │   │   └── schemas.py
-│   └── tests/test_api.py        # 后端/运行/保存导出测试
+│   └── tests/                  # API、设备检测及 Rust 与 Python 对照测试
 ├── frontend/
 │   ├── src/
 │   │   ├── components/          # 统一资源库、数据视图、可视化仪表盘、节点、检查器、运行面板、弹窗
@@ -91,33 +95,76 @@
 
 必需：
 
-- Python 3.10+（本项目实际验证于 Python 3.14.7）
+- Python 3.12+（固定的 NumPy 版本要求，已验证 Python 3.14.7）
 - Node.js 20+（实际验证于 Node.js 24.21.0）
 - npm
-- PyTorch（CPU 版即可；实际验证版本 2.14.1+cpu）
-- NumPy、Pillow、python-multipart（已包含在 `backend/requirements-api.txt`）
+- 安装脚本会检查 PyTorch 并安装 `backend/requirements-api.txt` 中的依赖。
 
 可选：
 
-- CUDA 显卡。代码会检测 `torch.cuda.is_available()`，但当前环境是纯 CPU，未验证 CUDA。
+- 使用原生加速需要 [Rust 稳定版和 Cargo](https://rustup.rs/) 及本平台的链接工具。没有 Cargo 也能使用 Python 版本。
+- 使用 CUDA 需要后端机器有兼容的 NVIDIA 显卡和驱动。已在 CUDA GPU、PyTorch 2.14.1+cu130 上验证。
 
 ## 安装
 
-在项目根目录执行：
+在项目根目录运行以下命令。若系统使用 `python3`，请替换第一行的 `python`。
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r backend/requirements-api.txt
-.venv/bin/pip install -r backend/requirements-torch-cpu.txt
-
-cd frontend
-npm install
-cd ..
+python backend/setup_backend.py
+npm --prefix frontend ci
 ```
 
-如果使用 CUDA 或已有 PyTorch，可以跳过 `requirements-torch-cpu.txt`，改用符合本机环境的 PyTorch 安装方式。
+脚本只向项目 `.venv` 安装依赖，不修改驱动或全局 PyTorch。首次创建时，若当前 Python 能找到 torch，虚拟环境将通过 `--system-site-packages` 读取基础解释器的包。已有的 `.venv` 保持原来的隔离设置。脚本会在项目解释器中做小张量运算，能用的 CUDA 版 PyTorch 会直接复用。
+
+| 命令参数 | 行为 |
+| --- | --- |
+| `--device auto`（默认） | 需要新装时通过 `nvidia-smi` 选择驱动支持的 CUDA 包。无法匹配、下载或验证时说明原因并尝试 CPU。 |
+| `--device cuda` | 必须有通过自检的 CUDA 设备，否则报错退出。 |
+| `--device cpu` | 配置 CPU 版 PyTorch。只想让某个模型用 CPU 时，在工作台手动选择即可。 |
+| `--no-native` | 跳过 Rust 构建，已安装的扩展仍可使用。 |
+
+当 `CUDA_VISIBLE_DEVICES` 为空字符串或 `-1` 时，自动模式会跳过 CUDA 安装，保留已有的可用 CPU 环境。
+
+新装时按 [PyTorch 2.14.1 官方列表](https://pytorch.org/get-started/previous-versions/#v2141) 选择 CUDA 13.2、13.0、12.6 或 CPU 包。[NVIDIA 驱动报告的 CUDA 版本](https://docs.nvidia.com/deploy/nvidia-smi/index.html#cuda-umd-version) 表示驱动支持的上限，实际能否运行以 PyTorch 自检为准。更换环境后请重启后端并刷新页面。
+
+### Rust 加速
+
+安装脚本检测到 Cargo 后会按 `Cargo.lock` 构建 release 版扩展。要单独更新扩展，请停止后端，在项目根目录用项目解释器运行以下命令，再重启服务。
+
+```powershell
+.\.venv\Scripts\python.exe backend/build_native.py
+```
+
+Linux 和 macOS 使用 `.venv/bin/python backend/build_native.py`。状态栏出现 **Rust** 或 `/api/health` 返回 `"native": true` 即表示扩展已加载。启动后端前可设置环境变量 `VDL_NATIVE=0` 强制使用 Python，或设置 `VDL_NATIVE=1` 要求成功加载扩展。默认在扩展缺失时使用 Python。
+
+- Rust 逐行解析 CSV，NumPy 直接接收特征缓冲区。遇到特殊格式时交由 Python 兼容处理。
+- Rust 按拓扑顺序调度 PyTorch 算子，在最后一次读取后释放中间张量引用。反向传播依赖的张量由 PyTorch 保留。
+- 在原计算设备批量计算梯度范数，每层最多采样 4096 个元素，合并为一次读回。Rust 负责着色和 PNG 编码。
+
+#### 本机分项测量
+
+Windows、CUDA GPU、PyTorch 2.14.1+cu130。下表对比改动前后的相同输入，耗时取中位数。
+
+| 测量项目 | 改动前 | 启用 Rust 后 |
+| --- | ---: | ---: |
+| 10,000 × 128 数值 CSV 解析，4 次 | 724 ms | 40 ms |
+| 同一 CSV 测试的进程峰值工作集增量 | 130 MiB | 5 MiB |
+| Nano-GPT 每轮 7 张梯度快照，CPU | 18.0 ms | 1.1 ms |
+| Nano-GPT 每轮 7 张梯度快照，CUDA | 22.6 ms | 1.4 ms |
+| 12 层 ReLU 推理的额外峰值显存 | 48 MiB | 8 MiB |
+
+CSV 使用约 6.4 MB 的无标签输入。梯度测试使用形状 `[32,8,16]`，预热 3 轮后测 15 轮，在计时前同步 CUDA。显存测试使用形状 `[128,8192]`，预热后统计 200 次推理的 `max_memory_allocated` 相对增量。以上仅描述对应步骤，端到端耗时还包括子进程启动、数据加载、模型计算等开销。
 
 ## 启动
+
+Windows PowerShell 可先构建前端，再用一个进程托管工作台。打开 <http://127.0.0.1:8000> 即可使用，按 Ctrl+C 停止。
+
+```powershell
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend
+```
+
+Linux 开发环境可使用启动脚本。
 
 ```bash
 ./start.sh
@@ -147,19 +194,22 @@ cd frontend && npm run dev
 
 ## 使用方法
 
-1. 打开 <http://localhost:5173>。
-2. 初始画布会加载 **Iris 三分类（真实数据）**。顶部“加载示例…”还可以选择 合成回归、手写数字图片分类和 Add 分支示例。
-3. 在右侧 **数据** 面板点击“上传 .csv / .npy”或“上传图片”。模型结构和输入数据是两个独立区域。
-4. CSV/NPY 会按 Input 节点形状校验；CSV 支持自动识别表头，并可用“标签列”选择自动识别、无标签或最后一列为标签。
-5. 上传后左侧“当前数据”会显示文件名和形状；点击“查看”或顶部“数据”视图可查看完整表格/图片。
-6. 点击节点，在右侧修改模型参数；选中节点时会出现独立的“节点参数”面板。
-7. 如果数据形状与 Input 不匹配，Run 会被禁用并给出中文原因。
-8. 点击 **Run**，后端使用真实 Tensor 执行 PyTorch 前向传播，并显示“当前使用的是导入数据。”。
-9. 结果区会展示输入/输出形状、batch、参数量、耗时、分类或回归预测预览；有标签时同时显示真实标签。
-10. 点击顶部 **+ 新建模型** 可创建另一个独立模型标签页；标签页之间不会共享计算图和数据。
-11. 如需实时训练观察，勾选“运行后打开实时可视化标签页”，设置 epochs 和 CPU 设备，然后点击 **训练并可视化**。系统会自动新建可视化标签页，并流式更新曲线和梯度图像。
-12. 点击 **保存** 可保存模型结构；点击 **打开** 可重新加载模型。保存的是模型，不包含上传数据，重新打开后需要重新上传数据。
-13. 点击 **导出代码** 查看、复制或下载独立运行的 PyTorch 源码。
+1. 打开 <http://127.0.0.1:8000> 或开发地址 <http://localhost:5173>。默认模型是 **Iris 三分类**，右上角可切换示例。
+2. 在底部运行窗口点击 **加载示例数据 iris.csv**，或从左侧数据库上传自己的文件。点击画布上方 **数据** 查看表格或图片。未加载数据时，推理使用随机输入。
+3. 在左侧搜索并拖入模块，选中节点后在右侧修改参数。有错误时，底部会显示原因，点击带节点信息的问题可定位节点。
+4. 在底部选择设备，默认自动选择通过自检的 CUDA 卡。点击右上角 **运行**，查看输出形状、参数量、耗时和预测。
+5. 如需观察训练，勾选 **训练并可视化** 并设置轮数，再点击右上角的绿色按钮。新标签页会实时更新曲线和梯度图像。
+6. 点击标签栏的 **+** 新建独立模型。工具栏支持打开、保存、封装和导出代码。保存的模型不包含上传数据，重新打开后需要重新加载数据。
+
+### 工作台快捷键
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 搜索模块或数据 | `Ctrl+K` |
+| 显示或隐藏资源库、运行窗口 | `Alt+1`、`Alt+4` |
+| 启动推理或训练 | `Ctrl+Enter` |
+| 保存、打开模型 | `Ctrl+S`、`Ctrl+O` |
+| 删除选中的节点或连线 | `Delete` |
 
 ### 支持的数据格式
 
@@ -179,12 +229,13 @@ cd frontend && npm run dev
 
 ```bash
 cd backend
-../.venv/bin/python -m pytest -q tests/test_api.py
+../.venv/bin/python -m pytest -q tests
 ```
 
-实际结果：**21 passed**。覆盖：
+后端测试覆盖以下场景。
 
 - PyTorch 版本健康检查
+- Rust 与 Python 的 CSV、前向和反向结果、梯度范数及热力图像素对照
 - Linear 分类网络形状推断与真实前向传播
 - Conv2D 网络形状推断与真实前向传播
 - Add 双分支形状推断与真实前向传播
@@ -196,7 +247,7 @@ cd backend
 - 非法 Conv2D 连接的中文错误解释
 - 模型保存、列表、重新加载
 - 导出代码内容检查与独立执行
-- CPU/CUDA 设备元数据与 CUDA 不可用时的安全回退
+- CPU/CUDA 自检、跳过故障卡、手选设备、CPU 回退及安装脚本的选包策略
 - NDJSON 流式训练事件、真实 loss/accuracy 和梯度图片
 - 封装模型的保存、列表与重新加载
 - Transformer Encoder / Decoder、因果 Attention、PosEncoding、LayerNorm、SwiGLU 的真实前向
@@ -211,15 +262,16 @@ npm run build
 npx playwright test
 ```
 
-实际结果：**8 passed**。浏览器完整流程覆盖：
+浏览器测试覆盖以下场景。
 
 - Iris CSV 通过真实文件选择框上传，显示 `[150,4]` 和数据表预览
-- Run 显示“当前使用的是导入数据。”和 `[150,3]` 分类输出
+- 运行后显示“当前使用的是导入数据。”和 `[150,3]` 分类输出
 - Conv2D 上传真实手写数字图片，显示图片预览并输出 `[1,10]`
 - 合成回归 CSV 上传后输出 `[442,1]` 回归结果
-- 从模块库添加节点并触发错误、键盘删除恢复
+- 快捷键切换工具窗口、搜索并拖入节点、定位错误、键盘删除修复
 - 通过界面保存模型、从服务端列表重新打开
 - 新建模型标签页并验证不同标签页状态独立
+- 共享设备检测结果，延迟响应保留用户手选的设备
 - 当前标签页内切换模型/数据视图
 - 导出代码弹窗显示生成的 `nn.Linear(...)` 内容
 - 勾选实时可视化后自动新建标签页，显示 Loss/Accuracy 曲线和梯度图像
@@ -232,7 +284,7 @@ npx playwright test
 
 ## API 概览
 
-- `GET /api/health`：后端与 PyTorch 状态
+- `GET /api/health` 返回后端、PyTorch 版本与 Rust 扩展加载状态
 - `GET /api/modules`：模块注册表元数据
 - `POST /api/infer`：图校验与形状推断
 - `GET /api/compute`：返回可用 CPU/CUDA 设备和并行后端元数据
@@ -260,15 +312,14 @@ npx playwright test
 - **实时流**：后端通过 NDJSON 逐 epoch 发送事件，前端可视化标签页即时更新，不需要等训练全部结束。
 - **历史快照**：保留最近 8 个 epoch 的梯度缩略图，方便观察变化。
 
-可视化训练从随机初始化开始，独立于当前模型标签页；不会把训练后的权重写回模型图。勾选可视化后点击 Run 会自动新建并切换到可视化标签页。
+可视化训练从随机初始化开始，独立于当前模型标签页；不会把训练后的权重写回模型图。
 
-## 并行计算工具与 CUDA
+## 自动选卡与 CUDA
 
-- 后端 `GET /api/compute` 使用 `torch.cuda.is_available()` 自动探测 CUDA，并返回每个 GPU 的名称、显存和 `cuda:N` 标识。
-- 前端 Run 面板按探测结果启用/禁用设备选项；可用时用户可以直接选择 CPU 或具体 GPU。
-- 普通推理和可视化训练都会把 `compute_device` 传到独立 PyTorch 子进程；`runtime.py` 负责创建 `torch.device("cuda:N")` 并把模型和数据移动到对应设备。
-- 如果选择了不可用 CUDA，接口会返回明确错误而不是崩溃。
-- 当前仓库安装的是 CPU 版 PyTorch 2.14.1+cpu，当前机器也没有 GPU，因此 CUDA 路径未在真实 GPU 上做过硬件验证。在 CUDA 环境中安装对应 CUDA 版 PyTorch 后即可使用同一接口。
+- 检测的是运行 FastAPI 的机器。远程访问时，浏览器所在电脑的显卡不会参与计算。
+- `GET /api/compute` 返回默认模式 `auto`、预计使用的 `autoDevice`、版本与设备详情。设备列表由短时子进程生成，同一工作台的标签页共享一次请求，服务端最多缓存 30 秒。
+- `/api/run` 和 `/api/visualize/stream` 省略 `compute_device` 时使用 `auto`。任务启动时按 PyTorch 可见顺序逐卡尝试，首张通过自检的卡即为执行设备。没有可用卡时使用 CPU，响应或训练开始事件的 `deviceNotice` 会说明原因。
+- 手选 `cpu` 跳过 CUDA 自检，`cuda:N` 只尝试指定卡，`cuda` 要求至少有一张可用卡。手选失败或运行中显存不足会报错，不会在 CPU 上重新执行。结果中的 `device` 表示实际使用的设备。
 
 ## 模型封装
 
@@ -299,13 +350,13 @@ npx playwright test
 
 ## 当前限制
 
-- 普通 **Run** 仍是推理模式，模型权重随机初始化，分类/回归预览不代表任务精度。
+- 普通 **运行** 仍是推理模式，模型权重随机初始化，分类/回归预览不代表任务精度。
 - **训练并可视化** 会真实训练并展示指标和梯度，但训练结果只存在于可视化标签页，不会写回模型图或导出代码。
 - 可视化为全批量训练，当前没有 DataLoader、验证集、学习率调度和 checkpoint。
 - Conv2D 图片一次上传一张，batch 固定为 1；Linear/NPY 支持多样本 batch。
 - Add 只接受两个形状完全相同的输入，不实现 PyTorch broadcasting。
 - 模型保存不包含上传数据；重新打开模型后需要重新上传样本。
-- 当前机器安装的是 CPU 版 PyTorch 且没有 NVIDIA GPU；CUDA 检测、设备选择和执行路径已实现，但未进行真实 GPU 硬件验证。
+- 每个任务只使用一张卡，不做多卡并行。
 - 模型封装目前是“整图快照复用”，不是画布中的复合节点。
 - Nano-GPT 是字符级、one-hot 的小型教学实现，不包含 BPE tokenizer、KV cache、预训练权重和大规模语料。
 - 模型图、上传数据保存在本服务端本地磁盘，没有登录和权限系统，适合本地开发使用。
@@ -314,4 +365,4 @@ npx playwright test
 
 ## 说明
 
-本项目是从空目录新建的实现，没有覆盖任何已有项目文件。运行中生成的模型 JSON 和导出 `.py` 文件位于 `data/`，默认不提交到 Git。
+运行中生成的模型 JSON 和导出 `.py` 文件位于 `data/`，默认不提交到 Git。

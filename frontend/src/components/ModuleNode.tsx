@@ -1,3 +1,4 @@
+import { ModuleGlyph } from './ModuleGlyph'
 import type { CSSProperties } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { MODULE_BY_TYPE, formatShape, paramSummary } from '../lib/modules'
@@ -55,36 +56,18 @@ export function ModuleNode({ data, selected }: NodeProps<StudioNode>) {
       )}
 
       <div className="module-node-header">
-        <span className="module-icon">{definition.icon}</span>
-        <div className="module-title-wrap">
-          <strong>{data.label || definition.label}</strong>
-          <span>{definition.displayName}</span>
-        </div>
+        <ModuleGlyph type={data.moduleType} />
+        <strong>{data.label || definition.label}</strong>
         <span className={`node-status-dot ${status}`} title={statusLabel(status)} />
       </div>
-
       <div className="module-node-body">
         <div className="node-summary">{paramSummary(data.moduleType, data.params)}</div>
-        {isConfig ? (
-          <div className="config-node-note">训练配置 · 不参与前向连线</div>
-        ) : (
-          <>
-            <div className="shape-row">
-              <span className="shape-label">入</span>
-              <code>
-                {isAdd
-                  ? `${formatShape(inference?.inputShapes?.[0])} / ${formatShape(inference?.inputShapes?.[1])}`
-                  : isDecoder
-                    ? `tgt ${formatShape(inference?.inputShapes?.[0])} / mem ${formatShape(inference?.inputShapes?.[1])}`
-                    : formatShape(inference?.inputShapes?.[0])}
-              </code>
-            </div>
-            <div className="shape-row">
-              <span className="shape-label out">出</span>
-              <code>{formatShape(inference?.outputShape)}</code>
-            </div>
-          </>
-        )}
+        <div className="shape-row">
+          {isConfig ? '训练配置' : <>
+            <span>{hasOutput ? '输出' : '输入'}</span>
+            <code>{formatShape(hasOutput ? inference?.outputShape : inference?.inputShapes?.[0])}</code>
+          </>}
+        </div>
         {inference?.error && <div className="node-error">{inference.error}</div>}
       </div>
     </div>

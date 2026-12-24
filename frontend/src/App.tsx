@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChartNoAxesCombined, Keyboard, Plus, Workflow, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import ModelWorkspace from './ModelWorkspace'
-import { VisualizationWorkspace } from './components/VisualizationWorkspace'
+import { getComputeInfo } from './lib/api'
 import { GRAPH_TEMPLATES } from './lib/templates'
-import type { GraphPayload, SavedCustomModel, VisualizationLaunchPayload } from './types'
+import type { ComputeInfo, GraphPayload, SavedCustomModel, VisualizationLaunchPayload } from './types'
+
+const VisualizationWorkspace = lazy(() => import('./components/VisualizationWorkspace').then((module) => ({
+  default: module.VisualizationWorkspace,
+})))
 
 type ModelTab = {
   id: string
@@ -32,9 +37,16 @@ function createModelTab(index: number): ModelTab {
 }
 
 export default function App() {
+  const help = useRef<HTMLDialogElement>(null)
   const initialTab = useRef(createModelTab(1)).current
   const [tabs, setTabs] = useState<WorkspaceTab[]>([initialTab])
   const [activeTabId, setActiveTabId] = useState(initialTab.id)
+  const [computeInfo, setComputeInfo] = useState<ComputeInfo | null>()
+
+  // 标签页共享探测结果，设备选择仍由各个工作区独立保存。
+  useEffect(() => {
+    getComputeInfo().then(setComputeInfo).catch(() => setComputeInfo(null))
+  }, [])
 
   const addModelTab = useCallback(() => {
     setTabs((current) => {
@@ -87,6 +99,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    document.querySelector('.workspace-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeTabId])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') {
         event.preventDefault()
@@ -101,10 +117,9 @@ export default function App() {
     <div className="app-shell">
       <header className="app-topbar">
         <div className="brand compact-brand">
-          <div className="brand-mark">VD</div>
+          <div className="brand-mark" aria-hidden="true">DL</div>
           <div>
             <strong>Visual Deep Learning Studio</strong>
-            <span>模型 · 数据 · 可视化</span>
           </div>
         </div>
 
@@ -118,7 +133,7 @@ export default function App() {
               onClick={() => setActiveTabId(tab.id)}
               title={tab.title}
             >
-              <span className={`tab-kind-icon ${tab.kind}`}>{tab.kind === 'model' ? 'M' : 'V'}</span>
+              <span className={`tab-kind-icon ${tab.kind}`}>{tab.kind === 'model' ? <Workflow /> : <ChartNoAxesCombined />}</span>
               <span className="tab-title">{tab.title}</span>
               {tabs.length > 1 && (
                 <span
@@ -130,15 +145,22 @@ export default function App() {
                     closeTab(tab.id)
                   }}
                 >
-                  ×
+                  <X />
                 </span>
               )}
             </button>
           ))}
-          <button className="new-tab-button" onClick={addModelTab} title="新建模型标签页 (Ctrl/Cmd+T)">
-            + 新建模型
+          <button aria-label="+ 新建模型" className="new-tab-button" onClick={addModelTab} title="新建模型标签页 (Ctrl/Cmd+T)">
+            <Plus />
           </button>
         </div>
+        <button className="key-help" title="键盘快捷键" onClick={() => help.current?.showModal()}><Keyboard /> 快捷键</button>
+        <dialog ref={help} className="shortcut-dialog">
+          <header>键盘快捷键<button onClick={() => help.current?.close()} aria-label="关闭"><X /></button></header>
+          {[['运行当前模型', 'Ctrl + Enter'], ['保存模型', 'Ctrl + S'], ['打开模型', 'Ctrl + O'], ['查找资源', 'Ctrl + K'], ['显示或隐藏资源库', 'Alt + 1'], ['显示或隐藏运行窗口', 'Alt + 4'], ['删除所选节点或连线', 'Delete']].map(([action, keys]) => (
+            <div key={action}>{action}<kbd>{keys}</kbd></div>
+          ))}
+        </dialog>
       </header>
 
       <div className="tab-panels">
@@ -151,7 +173,9 @@ export default function App() {
           >
             {tab.kind === 'model' ? (
               <ModelWorkspace
+                active={tab.id === activeTabId}
                 tabId={tab.id}
+                computeInfo={computeInfo}
                 initialTemplateId={tab.initialTemplateId}
                 initialGraph={tab.initialGraph}
                 initialTitle={tab.initialTitle}
@@ -160,7 +184,9 @@ export default function App() {
                 onReuseCustomModel={openCustomModel}
               />
             ) : (
-              <VisualizationWorkspace payload={tab.payload} />
+              <Suspense fallback={<div className="running-state">正在打开训练窗口…</div>}>
+                <VisualizationWorkspace payload={tab.payload} />
+              </Suspense>
             )}
           </div>
         ))}

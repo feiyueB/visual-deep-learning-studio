@@ -37,8 +37,11 @@ test('标签页、统一资源库、数据视图和真实推理流程', async ({
   await page.getByRole('button', { name: '模型', exact: true }).click()
 
   // 关闭可视化开关时执行普通真实推理。
+  await expect(page.locator('.compute-selector select')).toHaveValue('auto')
   await page.locator('.run-button').click()
   await expect(page.locator('.run-result.success')).toBeVisible({ timeout: 30_000 })
+  const actual = await page.locator('.device-badge').innerText()
+  await expect(page.locator('.compute-selector option:checked')).toContainText(actual.toLowerCase(), { timeout: 15_000 })
   await expect(page.locator('.data-source-banner.imported')).toContainText('当前使用的是导入数据。')
   await expect(page.locator('.run-result.success')).toContainText('[150, 4]')
   await expect(page.locator('.run-result.success')).toContainText('[150, 3]')
@@ -114,7 +117,7 @@ test('合成回归数据表格与真实回归输出', async ({ page }) => {
 test('实时可视化：CPU 训练、Loss/Accuracy 曲线和梯度图像新标签页', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.canvas-status.ok')).toContainText('计算图合法', { timeout: 15_000 })
-  await expect(page.locator('.compute-selector select')).toHaveValue('cpu')
+  await page.locator('.compute-selector select').selectOption('cpu')
   await page.locator('input[accept=".csv,.npy"]').setInputFiles(path.join(samples, 'iris.csv'))
   await expect(page.locator('.current-data-item')).toContainText('iris.csv')
 
@@ -131,10 +134,43 @@ test('实时可视化：CPU 训练、Loss/Accuracy 曲线和梯度图像新标�
   await expect(page.locator('.gradient-card')).toHaveCount(2)
   await expect(page.locator('.gradient-card img').first()).toBeVisible()
   await expect(page.locator('.viz-progress-top')).toContainText('6 / 6')
+  await expect(page.locator('.viz-start-grid')).toContainText('CPU')
   await page.screenshot({ path: 'test-results/visualization-ui.png', fullPage: true })
 })
 
+test('检测结果跨标签共享，延迟响应保留手选 CPU', async ({ page }) => {
+  let requests = 0
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/api/compute', async (route) => {
+    requests++
+    await pending
+    await route.fulfill({ json: {
+      default: 'auto', autoDevice: 'cuda:1', devices: [
+        { id: 'cpu', label: 'CPU', available: true, detail: 'PyTorch CPU' },
+        { id: 'cuda:0', label: 'CUDA 0', available: false, detail: '自检失败' },
+        { id: 'cuda:1', label: 'CUDA 1 · 测试显卡', available: true, detail: '8 GiB 显存' },
+      ],
+    } })
+  })
+  await page.goto('/')
+  const active = page.locator('.tab-panel.active')
+  await active.locator('.compute-selector select').selectOption('cpu')
+  release()
+  await expect(active.locator('.compute-detail')).toHaveText('PyTorch CPU')
+  await expect(active.locator('.compute-selector select')).toHaveValue('cpu')
+  await page.getByRole('button', { name: '+ 新建模型' }).click()
+  await expect(active.locator('.compute-selector select')).toHaveValue('auto')
+  await expect(active.locator('.compute-detail')).toContainText('测试显卡')
+  await expect(active.locator('option[value="cuda:0"]')).toHaveJSProperty('disabled', true)
+  expect(requests).toBe(1)
+})
+
 test('Transformer Encoder 示例、Loss/Optimizer 配置与实时训练', async ({ page }) => {
+  const duplicateKeys: string[] = []
+  page.on('console', (message) => {
+    if (message.text().includes('same key')) duplicateKeys.push(message.text())
+  })
   page.on('dialog', (dialog) => void dialog.accept())
   await page.goto('/')
   await page.locator('.template-select').selectOption('sequence-encoder')
@@ -161,6 +197,7 @@ test('Transformer Encoder 示例、Loss/Optimizer 配置与实时训练', async 
   await expect(page.locator('.viz-start-grid')).toContainText('AdamW')
   expect(await page.locator('.gradient-card').count()).toBeGreaterThanOrEqual(8)
   await page.screenshot({ path: 'test-results/transformer-visualization.png', fullPage: true })
+  expect(duplicateKeys).toEqual([])
 })
 
 test('封装模型并一键在新标签页复用', async ({ page }) => {
@@ -262,4 +299,32 @@ test('Nano-GPT：位置编码、因果 Attention、next-token 推理与训练可
   await expect(page.locator('.viz-metric-card.score')).toContainText('Token Accuracy')
   expect(await page.locator('.gradient-card').count()).toBeGreaterThanOrEqual(8)
   await page.screenshot({ path: 'test-results/nanogpt-ui.png', fullPage: true })
+})
+
+test('工具窗口、资源搜索与画布拖放', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.canvas-status.ok')).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.press('Alt+1')
+  await expect(page.locator('.unified-sidebar')).toBeHidden()
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('searchbox', { name: '查找资源' })
+  await expect(search).toBeFocused()
+  await search.fill('全连接')
+  const module = page.locator('.palette-item')
+  await expect(module).toHaveCount(1)
+  await expect(module).toContainText('Linear')
+  await module.dragTo(page.locator('.react-flow__pane'), { targetPosition: { x: 185, y: 90 } })
+  await expect(page.locator('.module-node')).toHaveCount(6)
+  await expect(page.locator('.inspector')).toContainText('Linear 参数')
+  await expect(page.locator('.diagnostic-list')).toBeVisible()
+  await page.getByRole('button', { name: '删除这个节点' }).click()
+  await expect(page.locator('.canvas-status.ok')).toBeVisible()
+  await page.keyboard.press('Alt+4')
+  await expect(page.locator('.run-panel-body')).toBeHidden()
+  await page.keyboard.press('Alt+4')
+  await expect(page.locator('.run-panel-body')).toBeVisible()
+  await page.getByRole('button', { name: /加载示例数据/ }).click()
+  await expect(page.locator('.source-line')).toContainText('iris.csv')
+  await page.keyboard.press('Control+s')
+  await expect(page.getByRole('dialog')).toBeVisible()
 })
