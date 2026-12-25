@@ -33,7 +33,7 @@ def stream_training_events(
         "compute_device": compute_device,
     }
     process = subprocess.Popen(
-        [sys.executable, "-m", "app.training_worker"],
+        [sys.executable, "-X", "utf8", "-m", "app.training_worker"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

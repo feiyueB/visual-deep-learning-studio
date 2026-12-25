@@ -21,10 +21,10 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from . import DATA_DIR
 from .native import native
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-UPLOADS_DIR = PROJECT_ROOT / "data" / "uploads"
+UPLOADS_DIR = DATA_DIR / "uploads"
 
 MAX_UPLOAD_BYTES = 10_000_000
 MAX_ELEMENTS = 5_000_000

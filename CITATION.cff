@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "Please cite Visual Deep Learning Studio when using the software."
+title: "Visual Deep Learning Studio"
+type: software
+authors:
+  - name: "Visual Deep Learning Studio contributors"
+version: "0.1.0"
+license: MIT

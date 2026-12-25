@@ -5,38 +5,18 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
-import re
 import subprocess
 import sys
 import venv
 from pathlib import Path
 
 from app.compute import probe_compute
+from app.torch_packages import TORCH_VERSION, cuda_channel, detect_channel
 from build_native import build
 
 BACKEND = Path(__file__).resolve().parent
 ENV = BACKEND.parent / ".venv"
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-TORCH_VERSION = "2.14.1"
-
-
-def cuda_channel(output: str) -> str | None:
-    """按驱动支持的上限选择此版 PyTorch 发布的 CUDA 包。"""
-    match = re.search(r"CUDA (?:UMD )?Version:\s*(\d+)\.(\d+)", output)
-    if match:
-        version = tuple(map(int, match.groups()))
-        for minimum, channel in [((13, 2), "cu132"), ((13, 0), "cu130"), ((12, 6), "cu126")]:
-            if version >= minimum:
-                return channel
-    return None
-
-
-def detect_channel() -> str | None:
-    try:
-        output = subprocess.check_output(["nvidia-smi"], timeout=10, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return cuda_channel(output.decode(errors="replace"))
 
 
 def install(*args: str) -> None:

@@ -21,16 +21,27 @@ frontend/.browser-cache/
 frontend/.browser-fonts.conf
 frontend/.font-tmp/
 
-# Local runtime artifacts
+# 构建产物、用户数据和个人配置
+/dist/
+/build/
 logs/
-data/models/*.json
-data/exports/*.py
-data/uploads/*
-data/custom_models/*.json
-!data/models/.gitkeep
-!data/exports/.gitkeep
-!data/uploads/.gitkeep
-!data/custom_models/.gitkeep
+data/*
+!data/*/
+data/*/*
+!data/*/.gitkeep
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+*.log
+*.local
+.npmrc
+.netrc
+*.bundle
+*.zip
 
 # Editor / OS
 .DS_Store

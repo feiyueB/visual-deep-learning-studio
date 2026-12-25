@@ -18,7 +18,8 @@ def _unavailable(reason: str, device: str = "cuda") -> dict[str, Any]:
 def cuda_devices(torch: Any, index: int | None = None) -> Iterator[dict[str, Any]]:
     """按 PyTorch 可见顺序逐卡验证，运行时可在首张成功的卡处停止。"""
     if not torch.version.cuda:
-        yield _unavailable("当前 PyTorch 不支持 CUDA，可运行 python backend/setup_backend.py 配置。")
+        install = "Enable-CUDA.cmd" if os.environ.get("VDL_PORTABLE") else "python backend/setup_backend.py"
+        yield _unavailable(f"当前 PyTorch 不支持 CUDA，可运行 {install} 配置。")
         return
     try:
         count = torch.cuda.device_count() if torch.cuda.is_available() else 0

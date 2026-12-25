@@ -31,7 +31,7 @@ def execute_graph_isolated(
     }
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "app.worker"],
+            [sys.executable, "-X", "utf8", "-m", "app.worker"],
             input=json.dumps(payload, ensure_ascii=False),
             encoding="utf-8",
             capture_output=True,

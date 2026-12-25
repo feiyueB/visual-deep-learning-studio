@@ -6,14 +6,13 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
+from . import DATA_DIR
 from .schemas import GraphDocument
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-MODELS_DIR = Path(__file__).resolve().parents[2] / "data" / "models"
-EXPORTS_DIR = PROJECT_ROOT / "data" / "exports"
+MODELS_DIR = DATA_DIR / "models"
+EXPORTS_DIR = DATA_DIR / "exports"
 _SAFE_ID_RE = re.compile(r"^[\w\-\u4e00-\u9fff]+$", re.UNICODE)
 
 

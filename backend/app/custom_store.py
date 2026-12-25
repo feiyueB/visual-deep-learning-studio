@@ -10,14 +10,13 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
+from . import DATA_DIR
 from .graph_engine import infer_graph
 from .schemas import GraphDocument
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CUSTOM_DIR = PROJECT_ROOT / "data" / "custom_models"
+CUSTOM_DIR = DATA_DIR / "custom_models"
 _SAFE_ID_RE = re.compile(r"^[\w\-\u4e00-\u9fff]+$", re.UNICODE)
 
 

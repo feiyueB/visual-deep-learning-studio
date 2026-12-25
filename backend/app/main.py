@@ -47,12 +47,13 @@ from .schemas import (
     VisualizationRequest,
 )
 from .training_executor import stream_training_events
+from . import __version__
 from .storage import EXPORTS_DIR, list_models, load_model, save_model
 
 app = FastAPI(
     title="Visual Deep Learning Studio API",
     description="可视化计算图校验、形状推断与真实 PyTorch 前向传播。",
-    version="0.1.0",
+    version=__version__,
 )
 
 app.add_middleware(
