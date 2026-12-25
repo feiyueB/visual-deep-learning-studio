@@ -6,7 +6,7 @@
 
 ## 5 分钟跑通第一个模型
 
-**Windows 64 位**　完整解压 `visual-deep-learning-studio-0.1.0-windows-x64.zip`，双击 **Start.cmd**。浏览器会自动打开，无需安装 Python 或显卡驱动就能用 CPU 体验。只有源码时请看[从源码启动](#从源码启动)。
+**Windows 64 位**　在 GitHub 的 **Releases → v0.1.0** 下载 `visual-deep-learning-studio-0.1.0-windows-x64.zip`，完整解压后双击 **Start.cmd**。浏览器会自动打开，无需安装 Python 或显卡驱动就能用 CPU 体验。只有源码时请看[从源码启动](#从源码启动)。
 
 1. **加载数据**　保留默认的 Iris 三分类模型，点击底部 **加载示例数据 iris.csv**。点画布上方的 **数据** 可以查看 150 朵鸢尾花的四项测量值。
 2. **运行模型**　点击右上角 **运行**。底部出现 `[150, 3]` 就成功了，每朵花对应三个品种的得分。

@@ -6,7 +6,7 @@ Build a neural network by dragging layers onto a canvas. Inspect tensor shapes, 
 
 ## Your first model in five minutes
 
-**Windows x64** — Extract the entire `visual-deep-learning-studio-0.1.0-windows-x64.zip` archive and double-click **Start.cmd**. Your browser opens automatically. The CPU version works offline. Have the source files instead? [Start from source](#start-from-source).
+**Windows x64** — Download `visual-deep-learning-studio-0.1.0-windows-x64.zip` from **Releases → v0.1.0** on GitHub. Extract the entire archive and double-click **Start.cmd**. Your browser opens automatically. The CPU version works offline. Have the source files instead? [Start from source](#start-from-source).
 
 Click the gear **设置** at the top right. Under **界面语言 / Language**, choose **English** and click **Done**. Your browser remembers this choice.
 
