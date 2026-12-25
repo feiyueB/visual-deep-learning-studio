@@ -78,7 +78,15 @@ input[type=checkbox] { accent-color: var(--active); }
 .tab-close .lucide { width: 13px; height: 13px; }
 .tab-close:hover { background: #494c52; color: white; }
 .new-tab-button { margin: 0 6px; padding: 6px; color: var(--muted); }
-.key-help { color: var(--muted); font-size: 12px; }
+.key-help,.settings-button { color: var(--muted); font-size: 12px; }
+.settings-button { flex: none; }
+.settings-dialog label { padding: 16px 0 8px; border-top: 1px solid var(--border); }
+.settings-dialog select { width: 45%; height: 32px; }
+.settings-dialog p { color: var(--muted); margin-bottom: 18px; font-size: 12px; }
+.settings-dialog footer { justify-content: flex-end; }
+html[lang="en"] .tree-children small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+html[lang="en"] .tree-children strong { flex-shrink: 0; }
+html[lang="en"] .visualization-options { margin-left: auto; }
 .tab-panels { overflow: hidden; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
@@ -304,7 +312,7 @@ input[type=checkbox] { accent-color: var(--active); }
   .brand { width: auto; padding-right: 6px; }
   .editor-head { gap: 5px; }
   .toolbar { gap: 2px; }
-  .run-button kbd,.key-help { display: none; }
+  .run-button kbd,.key-help,.settings-button span { display: none; }
   .right-rail { position: absolute; right: 0; top: 0; bottom: 0; z-index: 10; box-shadow: -5px 0 15px #0003; }
   .run-options-card,.run-console { padding: 12px; }
   .run-panel-body { grid-template-columns: 265px minmax(0,1fr); }

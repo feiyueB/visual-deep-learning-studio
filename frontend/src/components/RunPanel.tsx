@@ -1,3 +1,4 @@
+import { useText } from '../lib/i18n'
 import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Cpu, Database, FileSpreadsheet, SquareTerminal } from 'lucide-react'
 import type { ComputeInfo, DatasetInfo, GraphError, InferenceResponse, RunResponse } from '../types'
 import { formatShape } from '../lib/modules'
@@ -39,6 +40,7 @@ export function RunPanel({
   computeDevice,
   onComputeDeviceChange,
 }: RunPanelProps) {
+  const t = useText()
   const automatic = computeDevice === 'auto'
   const target = automatic ? computeInfo?.autoDevice : computeDevice
   const device = computeInfo?.devices.find((item) => item.id === target)
@@ -49,40 +51,40 @@ export function RunPanel({
 
   return (
     <section className="run-panel panel">
-      <button className="run-heading" onClick={onToggle} aria-expanded={open} title="展开或收起运行窗口 (Alt+4)">
-        <SquareTerminal /> 运行
-        {inference.errors.length > 0 && <span className="error-count">{inference.errors.length} 个问题</span>}
-        {inference.warnings.length > 0 && <span className="warning-count">{inference.warnings.length} 条提醒</span>}
+      <button className="run-heading" onClick={onToggle} aria-expanded={open} title={t('展开或收起运行窗口 (Alt+4)')}>
+        <SquareTerminal /> {t('运行')}
+        {inference.errors.length > 0 && <span className="error-count">{inference.errors.length} {t('个问题', inference.errors.length === 1 ? 'issue' : 'issues')}</span>}
+        {inference.warnings.length > 0 && <span className="warning-count">{inference.warnings.length} {t('条提醒')}</span>}
         <span className="statusbar-spacer" />
-        {isRunning && '正在推理…'}
+        {isRunning && t('正在推理…')}
         {open ? <ChevronDown /> : <ChevronUp />}
       </button>
       {open && <div className="run-panel-body">
         <div className="run-options-card">
           <label className="compute-selector">
-            <span><Cpu /> 计算设备</span>
+            <span><Cpu /> {t('计算设备')}</span>
             <select value={computeDevice} disabled={isRunning} onChange={(event) => onComputeDeviceChange(event.target.value)}>
-              <option value="auto">自动{computeInfo?.autoDevice ? ' · ' + computeInfo.autoDevice : '（优先 CUDA）'}</option>
+              <option value="auto">{t('自动')}{computeInfo?.autoDevice ? ' · ' + computeInfo.autoDevice : t('（优先 CUDA）')}</option>
               {!computeInfo && <option value="cpu">CPU</option>}
               {computeInfo?.devices.map((device) => (
-                <option key={device.id} value={device.id} disabled={!device.available} title={device.detail}>
-                  {device.label}{device.available ? '' : '（不可用）'}
+                <option key={device.id} value={device.id} disabled={!device.available} title={t(device.detail)}>
+                  {t(device.label)}{device.available ? '' : t('（不可用）')}
                 </option>
               ))}
             </select>
           </label>
           <div className="compute-detail" role="status">
-            {computeInfo === undefined ? '正在检测后端设备…'
-              : computeInfo === null ? '设备列表获取失败，运行时会按所选模式检查设备。'
+            {computeInfo === undefined ? t('正在检测后端设备…')
+              : computeInfo === null ? t('设备列表获取失败，运行时会按所选模式检查设备。')
               : <>
-                  {device?.id.startsWith('cuda:') && <strong>{device.label}</strong>}
-                  {detail}
+                  {device?.id.startsWith('cuda:') && <strong>{t(device.label)}</strong>}
+                  {detail && t(detail)}
                 </>}
           </div>
           <div className="mode-row">
             <label className="visualize-toggle-row">
               <input type="checkbox" checked={visualize} onChange={(event) => onVisualizeChange(event.target.checked)} />
-              <span>训练并可视化</span>
+              <span>{t('训练并可视化')}</span>
             </label>
             {visualize && <label className="visualization-options">
               Epochs <input type="number" min={2} max={100} value={epochs}
@@ -95,24 +97,24 @@ export function RunPanel({
           <div className="running-state">
             <span className="spinner" />
             <div>
-              <strong>正在执行真实 PyTorch 前向传播…</strong>
+              <strong>{t('正在执行真实 PyTorch 前向传播…')}</strong>
               <span>
                 {dataset
-                  ? `使用 ${dataset.filename} 的 ${dataset.batchSize} 条真实样本。`
-                  : '当前没有导入数据，将使用随机示例 Tensor。'}
+                  ? `${dataset.filename} · ${dataset.batchSize} ${t('条样本', 'samples')}`
+                  : t('当前没有导入数据，将使用随机示例 Tensor。')}
               </span>
             </div>
           </div>
         )}
 
-        {apiError && <div className="inline-message error">{apiError}</div>}
+        {apiError && <div className="inline-message error">{t(apiError ?? '')}</div>}
 
         {!isRunning && inference.errors.length > 0 && (
           <div className="diagnostic-list">
             {inference.errors.map((error, index) => (
               <button className="diagnostic-item error" onClick={() => onIssue(error)} key={`${error.message}-${index}`}>
                 <span className="diagnostic-index">!</span>
-                <span>{error.message}</span>
+                <span>{t(error.message ?? '')}</span>
               </button>
             ))}
           </div>
@@ -122,54 +124,54 @@ export function RunPanel({
           <div className="ready-state">
             <div className="ready-line">
               {visualize && (!dataset || dataset.labelCount < 2)
-                ? <><CircleAlert /> 训练需要至少两条带标签的数据</>
-                : <><CircleCheck /> {visualize ? '可以开始训练' : '准备就绪'}</>}
+                ? <><CircleAlert /> {t('训练需要至少两条带标签的数据')}</>
+                : <><CircleCheck /> {visualize ? t('可以开始训练') : t('准备就绪')}</>}
             </div>
             <div className="source-line">
-              <Database /> 输入数据
-              <span>{dataset ? `${dataset.filename} · ${dataset.batchSize} 条样本` : '随机张量'}</span>
+              <Database /> {t('输入数据')}
+              <span>{dataset ? `${dataset.filename} · ${dataset.batchSize} ${t('条样本', 'samples')}` : t('随机张量')}</span>
             </div>
             {dataset
-              ? <button className="text-button" onClick={onData}><FileSpreadsheet /> 查看数据</button>
+              ? <button className="text-button" onClick={onData}><FileSpreadsheet /> {t('查看数据')}</button>
               : sampleName && <button className="text-button" disabled={uploading} onClick={onLoadSample}>
-                <FileSpreadsheet /> {uploading ? '加载中…' : `加载示例数据  ${sampleName}`}
+                <FileSpreadsheet /> {uploading ? t('加载中…') : `${t('加载示例数据', 'Load sample')}  ${sampleName}`}
               </button>}
           </div>
         )}
         {inference.warnings.map((warning, index) => (
-          <button className="diagnostic-item warning" key={index} onClick={() => onIssue(warning)}>{warning.message}</button>
+          <button className="diagnostic-item warning" key={index} onClick={() => onIssue(warning)}>{t(warning.message ?? '')}</button>
         ))}
 
         {runResult && !isRunning && (
           <div className={`run-result ${runResult.success ? 'success' : 'error'}`}>
             <div className="run-result-header">
               <span className={`status-pill ${runResult.success ? 'ok' : 'error'}`}>
-                {runResult.success ? '运行成功' : '运行失败'}
+                {runResult.success ? t('运行成功') : t('运行失败')}
               </span>
               {runResult.success && <span className="device-badge">{runResult.device}</span>}
             </div>
-            {runResult.deviceNotice && <div className="inline-message warning">{runResult.deviceNotice}</div>}
+            {runResult.deviceNotice && <div className="inline-message warning">{t(runResult.deviceNotice ?? '')}</div>}
             {runResult.dataNotice && (
               <div className={`data-source-banner ${runResult.inputSource ?? 'random'}`}>
                 <span className="data-source-icon">{runResult.inputSource === 'imported' ? 'DATA' : 'RAND'}</span>
-                <span>{runResult.dataNotice}</span>
+                <span>{t(runResult.dataNotice ?? '')}</span>
               </div>
             )}
             {runResult.success ? (
               <>
                 <div className="result-grid result-grid-three">
-                  <ResultMetric label="输入形状" value={formatShape(runResult.inputSummary?.shape)} />
-                  <ResultMetric label="输出形状" value={formatShape(runResult.outputShape)} />
+                  <ResultMetric label={t('输入形状')} value={formatShape(runResult.inputSummary?.shape)} />
+                  <ResultMetric label={t('输出形状')} value={formatShape(runResult.outputShape)} />
                   <ResultMetric label="Batch" value={String(runResult.batchSize ?? 1)} />
-                  <ResultMetric label="参数量" value={runResult.parameterCount.toLocaleString()} />
-                  <ResultMetric label="前向耗时" value={`${runResult.elapsedMs.toFixed(2)} ms`} />
-                  <ResultMetric label="任务" value={runResult.task?.name ?? (runResult.inputSource === 'imported' ? '真实数据' : '随机输入')} />
+                  <ResultMetric label={t('参数量')} value={runResult.parameterCount.toLocaleString()} />
+                  <ResultMetric label={t('前向耗时')} value={`${runResult.elapsedMs.toFixed(2)} ms`} />
+                  <ResultMetric label={t('任务')} value={runResult.task?.name ? t(runResult.task.name) : (runResult.inputSource === 'imported' ? t('真实数据') : t('随机输入'))} />
                 </div>
                 {runResult.outputSummary && (
                   <div className="tensor-summary">
                     <div className="tensor-summary-title">
-                      <span>输出摘要</span>
-                      <small>{runResult.outputSummary.elements} 个元素</small>
+                      <span>{t('输出摘要')}</span>
+                      <small>{runResult.outputSummary.elements} {t('个元素')}</small>
                     </div>
                     <div className="tensor-stats">
                       <span>min <code>{runResult.outputSummary.min}</code></span>
@@ -185,15 +187,15 @@ export function RunPanel({
                 {runResult.task && (
                   <div className="task-preview-card">
                     <div className="task-preview-title">
-                      <span>{runResult.task.type === 'language_model' ? '下一 Token 预测' : runResult.task.type === 'classification' ? '分类预测预览' : '回归输出预览'}</span>
-                      <small>{runResult.inputSource === 'imported' ? '真实上传数据' : '随机输入'}</small>
+                      <span>{runResult.task.type === 'language_model' ? t('下一 Token 预测') : runResult.task.type === 'classification' ? t('分类预测预览') : t('回归输出预览')}</span>
+                      <small>{runResult.inputSource === 'imported' ? t('真实上传数据') : t('随机输入')}</small>
                     </div>
                     {runResult.task.type === 'language_model' ? (
                       <div className="prediction-list">
                         {runResult.task.preview.map((item, index) => (
                           <div className="prediction-row" key={`${item.sampleIndex}-${item.sequencePosition}-${index}`}>
-                            <span>样本 {item.sampleIndex + 1} · t{item.sequencePosition}</span>
-                            <code>{item.predictedClass}</code>
+                            <span>{t('样本')} {item.sampleIndex + 1} · t{item.sequencePosition}</span>
+                            <code>{item.predictedClass?.match(/^类别 \d+$/) ? t(item.predictedClass) : item.predictedClass}</code>
                             <small>{typeof item.confidence === 'number' ? `${(item.confidence * 100).toFixed(1)}%` : ''}</small>
                           </div>
                         ))}
@@ -202,11 +204,11 @@ export function RunPanel({
                       <div className="prediction-list">
                         {runResult.task.preview.map((item) => (
                           <div className="prediction-row" key={item.sampleIndex}>
-                            <span>样本 {item.sampleIndex + 1}</span>
-                            <code>{item.predictedClass}</code>
+                            <span>{t('样本')} {item.sampleIndex + 1}</span>
+                            <code>{item.predictedClass?.match(/^类别 \d+$/) ? t(item.predictedClass) : item.predictedClass}</code>
                             <small>
                               {typeof item.confidence === 'number' ? `${(item.confidence * 100).toFixed(1)}%` : ''}
-                              {item.actualLabel !== undefined ? ` · 真实 ${String(item.actualLabel)}` : ''}
+                              {item.actualLabel !== undefined ?  ` · ${t('真实', 'Actual')} ${String(item.actualLabel)}` : ''}
                             </small>
                           </div>
                         ))}
@@ -215,9 +217,9 @@ export function RunPanel({
                       <div className="prediction-list">
                         {runResult.task.preview.map((item) => (
                           <div className="prediction-row" key={item.sampleIndex}>
-                            <span>样本 {item.sampleIndex + 1}</span>
+                            <span>{t('样本')} {item.sampleIndex + 1}</span>
                             <code>{item.prediction}</code>
-                            <small>{item.actualLabel !== undefined ? `真实 ${String(item.actualLabel)}` : '预测值'}</small>
+                            <small>{item.actualLabel !== undefined ? `${t('真实', 'Actual')} ${String(item.actualLabel)}` : t('预测值')}</small>
                           </div>
                         ))}
                       </div>
@@ -226,15 +228,15 @@ export function RunPanel({
                 )}
                 {runResult.warnings.length > 0 && (
                   <details className="warnings-details">
-                    <summary>{runResult.warnings.length} 条提醒</summary>
+                    <summary>{runResult.warnings.length} {t('条提醒')}</summary>
                     {runResult.warnings.map((warning, index) => (
-                      <p key={`${warning.message}-${index}`}>{warning.message}</p>
+                      <p key={`${warning.message}-${index}`}>{t(warning.message ?? '')}</p>
                     ))}
                   </details>
                 )}
               </>
             ) : (
-              <div className="run-error-text">{runResult.error}</div>
+              <div className="run-error-text">{t(runResult.error ?? '')}</div>
             )}
           </div>
         )}

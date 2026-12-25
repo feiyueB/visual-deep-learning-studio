@@ -1,3 +1,4 @@
+import { useText } from '../lib/i18n'
 import { ModuleGlyph } from './ModuleGlyph'
 import type { CSSProperties } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
@@ -5,6 +6,7 @@ import { MODULE_BY_TYPE, formatShape, paramSummary } from '../lib/modules'
 import type { StudioNode } from '../types'
 
 export function ModuleNode({ data, selected }: NodeProps<StudioNode>) {
+  const t = useText()
   const definition = MODULE_BY_TYPE[data.moduleType]
   const inference = data.inference
   const status = inference?.status ?? 'unknown'
@@ -58,17 +60,17 @@ export function ModuleNode({ data, selected }: NodeProps<StudioNode>) {
       <div className="module-node-header">
         <ModuleGlyph type={data.moduleType} />
         <strong>{data.label || definition.label}</strong>
-        <span className={`node-status-dot ${status}`} title={statusLabel(status)} />
+        <span className={`node-status-dot ${status}`} title={t(statusLabel(status))} />
       </div>
       <div className="module-node-body">
-        <div className="node-summary">{paramSummary(data.moduleType, data.params)}</div>
+        <div className="node-summary">{t(paramSummary(data.moduleType, data.params))}</div>
         <div className="shape-row">
-          {isConfig ? '训练配置' : <>
-            <span>{hasOutput ? '输出' : '输入'}</span>
+          {isConfig ? t('训练配置') : <>
+            <span>{hasOutput ? t('输出') : t('输入')}</span>
             <code>{formatShape(hasOutput ? inference?.outputShape : inference?.inputShapes?.[0])}</code>
           </>}
         </div>
-        {inference?.error && <div className="node-error">{inference.error}</div>}
+        {inference?.error && <div className="node-error">{t(inference.error)}</div>}
       </div>
     </div>
   )

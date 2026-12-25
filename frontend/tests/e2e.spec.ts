@@ -7,6 +7,39 @@ async function acceptNextDialog(page: import('@playwright/test').Page) {
   page.once('dialog', (dialog) => void dialog.accept())
 }
 
+async function switchLanguage(page: import('@playwright/test').Page, language: 'zh-CN' | 'en') {
+  await page.locator('.settings-button').click()
+  await page.locator('.settings-dialog select').selectOption(language)
+  await expect(page.locator('html')).toHaveAttribute('lang', language)
+  await page.locator('.settings-dialog footer button').click()
+}
+
+test('English 切换保留模型名、数据和推理结果，刷新后记住语言', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.locator('.canvas-status.ok')).toBeVisible({ timeout: 15_000 })
+  await page.locator('.model-name-field input').fill('我的模型')
+  await page.getByRole('button', { name: /加载示例数据/ }).click()
+  await expect(page.locator('.source-line')).toContainText('iris.csv')
+  await page.locator('.compute-selector select').selectOption('cpu')
+  await page.locator('.run-button').click()
+  await expect(page.locator('.run-result.success')).toBeVisible({ timeout: 30_000 })
+  await switchLanguage(page, 'en')
+  await expect(page.locator('.model-name-field input')).toHaveValue('我的模型')
+  await expect(page.locator('.run-button')).toContainText('Run')
+  await expect(page.locator('.run-result.success')).toContainText('Run complete')
+  await expect(page.locator('.current-data-item')).toContainText('iris.csv')
+  await page.locator('.module-node').nth(1).click()
+  await page.locator('.inspector input').first().fill('5')
+  await expect(page.locator('.diagnostic-list')).toContainText('Linear expects 5 features')
+  await page.reload()
+  await expect(page.locator('.settings-button')).toHaveAccessibleName('Settings')
+  await page.getByRole('searchbox').fill('dense')
+  await expect(page.locator('.palette-item')).toHaveCount(1)
+  await expect(page.locator('.palette-item')).toContainText('Linear')
+  await switchLanguage(page, 'zh-CN')
+  await expect(page.locator('.run-button')).toContainText('运行')
+})
+
 test('标签页、统一资源库、数据视图和真实推理流程', async ({ page }) => {
   const browserErrors: string[] = []
   page.on('pageerror', (error) => browserErrors.push(error.message))
@@ -122,6 +155,10 @@ test('实时可视化：CPU 训练、Loss/Accuracy 曲线和梯度图像新标�
   await expect(page.locator('.current-data-item')).toContainText('iris.csv')
 
   await page.locator('.visualize-toggle-row input').check()
+  let streams = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/visualize/stream')) streams++
+  })
   await page.locator('.visualization-options input').fill('6')
   await page.getByRole('button', { name: /训练并可视化/ }).click()
 
@@ -136,6 +173,11 @@ test('实时可视化：CPU 训练、Loss/Accuracy 曲线和梯度图像新标�
   await expect(page.locator('.viz-progress-top')).toContainText('6 / 6')
   await expect(page.locator('.viz-start-grid')).toContainText('CPU')
   await page.screenshot({ path: 'test-results/visualization-ui.png', fullPage: true })
+  await switchLanguage(page, 'en')
+  await expect(page.locator('.visualization-status.completed')).toContainText('Training complete')
+  await expect(page.locator('.viz-progress-top')).toContainText('6 / 6')
+  await expect(page.locator('.gradient-card img').first()).toBeVisible()
+  expect(streams).toBe(1)
 })
 
 test('检测结果跨标签共享，延迟响应保留手选 CPU', async ({ page }) => {

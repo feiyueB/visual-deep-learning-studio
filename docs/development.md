@@ -66,7 +66,7 @@ npm --prefix frontend ci
 .\.venv\Scripts\python.exe backend/build_native.py
 ```
 
-Linux 和 macOS 使用 `.venv/bin/python backend/build_native.py`。状态栏出现 **Rust** 或 `/api/health` 返回 `"native": true` 即表示扩展已加载。启动后端前可设置环境变量 `VDL_NATIVE=0` 强制使用 Python，或设置 `VDL_NATIVE=1` 要求成功加载扩展。默认在扩展缺失时使用 Python。
+Linux 和 macOS 使用 `.venv/bin/python backend/build_native.py`。`/api/health` 返回 `"native": true` 即表示扩展已加载。启动后端前可设置环境变量 `VDL_NATIVE=0` 强制使用 Python，或设置 `VDL_NATIVE=1` 要求成功加载扩展。默认在扩展缺失时使用 Python。
 
 - Rust 逐行解析 CSV，NumPy 直接接收特征缓冲区。遇到特殊格式时交由 Python 兼容处理。
 - Rust 按拓扑顺序调度 PyTorch 算子，在最后一次读取后释放中间张量引用。反向传播依赖的张量由 PyTorch 保留。
@@ -88,7 +88,7 @@ CSV 使用约 6.4 MB 的无标签输入。梯度测试使用形状 `[32,8,16]`�
 
 ## 本地启动
 
-在项目根目录运行 `python scripts/dev.py`，打开 <http://127.0.0.1:5173>。开发入口直启 Vite 和 Uvicorn。退出时仅停止本次启动的子进程。
+在项目根目录运行 `python scripts/dev.py`（Bash 用户也可运行 `bash start.sh`），打开 <http://127.0.0.1:5173>。开发入口直启 Vite 和 Uvicorn。退出时仅停止本次启动的子进程。
 
 需要只用一个进程托管时可先运行 `npm --prefix frontend run build`，再执行以下命令之一。
 

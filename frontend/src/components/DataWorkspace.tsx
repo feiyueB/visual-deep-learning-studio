@@ -1,3 +1,4 @@
+import { useText } from '../lib/i18n'
 import type { DatasetInfo } from '../types'
 import type { SampleDefinition } from '../lib/templates'
 
@@ -22,21 +23,21 @@ export function DataWorkspace({
   onLoadSample,
   onClear,
 }: DataWorkspaceProps) {
+  const t = useText()
   if (!dataset) {
     return (
       <div className="data-workspace empty">
         <div className="data-empty-illustration">⌁</div>
-        <h2>当前标签页还没有数据</h2>
+        <h2>{t('当前标签页还没有数据')}</h2>
         <p>
-          在左侧“数据库”中上传 {dataMode === 'image' ? '图片' : 'CSV/NPY'}，或选择一个真实示例数据集。
-          数据会绑定到当前标签页，不影响其他标签页的模型。
+          {t('在左侧数据库上传文件或加载示例，数据仅用于当前标签页。', 'Upload a file or choose a sample in Datasets. Only this tab will use it.')}
         </p>
         {sample && (
           <button className="primary-button" disabled={uploading} onClick={() => void onLoadSample()}>
-            {uploading ? '加载中…' : '加载当前模型示例数据'}
+            {uploading ? t('加载中…') : t('加载当前模型示例数据')}
           </button>
         )}
-        {error && <div className="inline-message error">{error}</div>}
+        {error && <div className="inline-message error">{t(error)}</div>}
       </div>
     )
   }
@@ -52,38 +53,37 @@ export function DataWorkspace({
         <div>
           <span className="eyebrow">DATA PREVIEW</span>
           <h2>{dataset.filename}</h2>
-          <p>{dataset.sourceType.toUpperCase()} · {dataset.dtype} · 与模型 {compatible ? '形状兼容' : '形状不兼容'}</p>
+          <p>{dataset.sourceType.toUpperCase()} · {dataset.dtype} · {compatible ? t('形状兼容') : t('形状不兼容')}</p>
         </div>
         <div className="data-workspace-actions">
           <span className={`data-state-badge ${compatible ? 'imported' : 'bad'}`}>
-            {compatible ? '可用于 Run' : '请检查 Input 形状'}
+            {compatible ? t('可用于 Run') : t('请检查 Input 形状')}
           </span>
-          <button className="secondary-button small" onClick={onClear}>移除数据</button>
+          <button className="secondary-button small" onClick={onClear}>{t('移除数据')}</button>
         </div>
       </div>
 
       <div className="data-stat-grid">
-        <DataStat label="数据形状" value={`[${dataset.dataShape.join(', ')}]`} />
-        <DataStat label="单样本形状" value={`[${dataset.sampleShape.join(', ')}]`} />
-        <DataStat label="样本数量 / Batch" value={String(dataset.batchSize)} />
-        <DataStat label="标签数量" value={dataset.labelCount ? `${dataset.labelCount} 个` : '无标签'} />
+        <DataStat label={t('数据形状')} value={`[${dataset.dataShape.join(', ')}]`} />
+        <DataStat label={t('单样本形状')} value={`[${dataset.sampleShape.join(', ')}]`} />
+        <DataStat label={t('样本数量 / Batch')} value={String(dataset.batchSize)} />
+        <DataStat label={t('标签数量')} value={dataset.labelCount ? String(dataset.labelCount) : t('无标签')} />
       </div>
 
       {dataset.imagePreviewDataUrl ? (
         <div className="data-image-view">
           <div className="large-image-frame">
-            <img src={dataset.imagePreviewDataUrl} alt="数据图片预览" />
+            <img src={dataset.imagePreviewDataUrl} alt={t('数据图片预览')} />
           </div>
           <div className="data-image-meta">
-            <h3>图像输入</h3>
+            <h3>{t('图像输入')}</h3>
             <p>
-              Conv2D 会使用 Input 节点期望的通道数、高度和宽度。图片已归一化到 0–1，
-              当前模型期望输入形状：
-              <code>{expectedInputShape ? `[batch, ${expectedInputShape.join(', ')}]` : '未配置'}</code>
+              {t('图片已归一化到 0–1，模型期望输入形状为', 'Image values are scaled to 0–1. Expected input shape')}{' '}
+              <code>{expectedInputShape ? `[batch, ${expectedInputShape.join(', ')}]` : t('未配置')}</code>
             </p>
             {dataset.labelsPreview.length > 0 && (
               <div className="label-preview">
-                <span>真实标签</span>
+                <span>{t('真实标签')}</span>
                 {dataset.labelsPreview.map((label, index) => (
                   <code key={`${label}-${index}`}>{String(label)}</code>
                 ))}
@@ -100,10 +100,10 @@ export function DataWorkspace({
         <div className="data-table-panel">
           <div className="data-table-toolbar">
             <div>
-              <h3>数据表格</h3>
-              <span>显示前 10 行；完整 batch 会参与真实 PyTorch 运算。</span>
+              <h3>{t('数据表格')}</h3>
+              <span>{t('显示前 10 行；完整 batch 会参与真实 PyTorch 运算。')}</span>
             </div>
-            {dataset.labelName && <span className="label-chip">标签列：{dataset.labelName}</span>}
+            {dataset.labelName && <span className="label-chip">{t('标签列')} · {dataset.labelName}</span>}
           </div>
           <div className="data-table-scroll">
             <table className="data-preview-table large">
@@ -127,7 +127,7 @@ export function DataWorkspace({
           </div>
           {dataset.labelsPreview.length > 0 && (
             <div className="label-preview">
-              <span>标签预览</span>
+              <span>{t('标签预览')}</span>
               {dataset.labelsPreview.map((label, index) => (
                 <code key={`${label}-${index}`}>{String(label)}</code>
               ))}
@@ -143,11 +143,10 @@ export function DataWorkspace({
 
       {!compatible && (
         <div className="inline-message error">
-          当前数据单样本形状为 [{dataset.sampleShape.join(', ')}]，模型期望为{' '}
-          [{expectedInputShape?.join(', ') ?? '—'}]。请重新上传匹配数据，或修改 Input 节点。
+          {t('单样本形状')} [{dataset.sampleShape.join(', ')}] · {t('模型期望')} [{expectedInputShape?.join(', ') ?? '—'}] · {t('请检查 Input 形状')}
         </div>
       )}
-      {error && <div className="inline-message error">{error}</div>}
+      {error && <div className="inline-message error">{t(error)}</div>}
     </div>
   )
 }

@@ -201,6 +201,7 @@ export interface ComputeInfo {
 }
 
 export interface VisualizationLaunchPayload {
+  defaultName?: string
   sourceTabId: string
   modelName: string
   graph: GraphPayload

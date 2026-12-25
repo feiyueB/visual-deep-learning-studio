@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import signal
 import socket
 import webbrowser
 
@@ -35,4 +36,9 @@ with listener:
     if not args.no_browser:
         webbrowser.open(url)
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, access_log=False))
-    server.run(sockets=[listener])
+    # 服务关闭后 Uvicorn 会重新发出中断信号。用户主动退出时正常结束启动器。
+    signal.signal(signal.SIGBREAK, signal.default_int_handler)
+    try:
+        server.run(sockets=[listener])
+    except KeyboardInterrupt:
+        pass

@@ -2,10 +2,11 @@ Visual Deep Learning Studio 0.1.0 · Windows x64
 
 1. 先完整解压到较短且可写的本地路径，例如 D:\Studio。请勿从压缩包内部启动。
 2. 双击 Start.cmd。浏览器会打开本机工作台。若浏览器未打开，复制终端显示的本地地址。
-3. 在底部点击“加载示例数据 iris.csv”，再点击右上角“运行”。勾选“训练并可视化”可查看训练曲线。
-4. 在启动窗口按 Ctrl+C 停止。关闭浏览器标签页不会停止服务。
+3. For English, click the gear (设置) in the top right. Choose English under Language, then click Done.
+4. 在底部点击“加载示例数据 iris.csv”，再点击右上角“运行”。勾选“训练并可视化”可查看训练曲线。
+5. 在启动窗口按 Ctrl+C 停止。如果 Windows 询问是否终止批处理，按 Y 再回车。关闭浏览器标签页不会停止服务。
 
-本包内置 CPU 版 PyTorch、Python、Rust 扩展和前端，可离线启动。无需安装 Node.js、Rust 或 Python。
+本包可离线使用，首次运行无需安装其他开发工具。
 工作台只监听本机。模型、上传数据与导出文件默认位于 %LOCALAPPDATA%\VisualDeepLearningStudio\data。
 升级时请解压到新文件夹。分享时仅发送原始发行 ZIP，勿发送个人数据目录。
 

@@ -1,3 +1,4 @@
+import { useText } from '../lib/i18n'
 import { Blocks, Database, Search, X, FileSpreadsheet, FileImage, Box, Upload } from 'lucide-react'
 import { ModuleGlyph } from './ModuleGlyph'
 import { useEffect, useRef, useState } from 'react'
@@ -115,6 +116,7 @@ export function UnifiedSidebar({
   customModelsLoading,
   onReuseCustomModel,
 }: UnifiedSidebarProps) {
+  const t = useText()
   const [query, setQuery] = useState('')
   const term = query.trim().toLowerCase()
   const matches = (value: string) => value.toLowerCase().includes(term)
@@ -263,13 +265,13 @@ export function UnifiedSidebar({
   }
 
   return (
-    <aside className="sidebar unified-sidebar" aria-label="资源库">
+    <aside className="sidebar unified-sidebar" aria-label={t('资源库')}>
       <label className="resource-search">
         <Search />
-        <input type="search" aria-label="查找资源" value={query} placeholder="查找模块或数据"
+        <input type="search" aria-label={t('查找资源')} value={query} placeholder={t('查找模块或数据')}
           onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
           onChange={(event) => { setQuery(event.target.value); setDataOpen(true); setModulesOpen(true) }} />
-        {query ? <button onClick={() => setQuery('')} aria-label="清除搜索"><X /></button> : <kbd>Ctrl K</kbd>}
+        {query ? <button onClick={() => setQuery('')} aria-label={t('清除搜索')}><X /></button> : <kbd>Ctrl K</kbd>}
       </label>
 
       <div
@@ -326,7 +328,7 @@ export function UnifiedSidebar({
             <span
               className="library-drag-grip"
               draggable
-              title="拖动调整库顺序"
+              title={t('拖动调整库顺序')}
               onClick={(event) => event.stopPropagation()}
               onDragStart={(event) => {
                 event.stopPropagation()
@@ -339,8 +341,8 @@ export function UnifiedSidebar({
             >⠿</span>
             <Blocks className="library-root-icon" />
             <span>
-              <strong>模块库</strong>
-              <small>{MODULE_DEFINITIONS.length} 个模块</small>
+              <strong>{t('模块库')}</strong>
+              <small>{MODULE_DEFINITIONS.length} {t('个模块')}</small>
             </span>
             <span className="tree-chevron">{modulesOpen ? '▾' : '▸'}</span>
           </div>
@@ -350,7 +352,7 @@ export function UnifiedSidebar({
                 const modules = (moduleLayout[category] ?? [])
                   .map((type) => MODULE_DEFINITIONS.find((item) => item.type === type))
                   .filter((item): item is NonNullable<typeof item> => Boolean(item))
-                  .filter((m) => matches([m.label, m.displayName, category].join(' ')))
+                  .filter((m) => matches([m.label, m.displayName, t(m.displayName), t(category), category].join(' ')))
                 if (!modules.length) return null
                 const isOpen = Boolean(term) || openModuleCategories[category] !== false
                 return (
@@ -364,7 +366,7 @@ export function UnifiedSidebar({
                       onDrop={(event) => handleFolderDrop(event, 'module', category)}
                     >
                       <span className="tree-chevron">{isOpen ? '▾' : '▸'}</span>
-                      <span>{category}</span>
+                      <span>{t(category)}</span>
                       <small>{modules.length}</small>
                     </button>
                     {isOpen && (
@@ -384,12 +386,12 @@ export function UnifiedSidebar({
                             onDragOver={(event) => event.preventDefault()}
                             onDrop={(event) => handleItemDrop(event, 'module', category, definition.type)}
                             onClick={() => onAddModule(definition.type)}
-                            title={definition.description}
+                            title={t(definition.description)}
                           >
                             <ModuleGlyph type={definition.type} />
                             <span className="palette-text">
                               <strong>{definition.label}</strong>
-                              <small>{definition.displayName}</small>
+                              <small>{t(definition.displayName)}</small>
                             </span>
                           </button>
                         ))}
@@ -402,14 +404,14 @@ export function UnifiedSidebar({
               <div className="tree-folder" hidden={Boolean(term) && !customModels.some((m) => matches(m.name))}>
                 <button className="tree-folder-header" onClick={() => toggleModuleCategory('我的封装')}>
                   <span className="tree-chevron">{openModuleCategories['我的封装'] !== false ? '▾' : '▸'}</span>
-                  <span>我的封装</span>
+                  <span>{t('我的封装')}</span>
                   <small>{customModels.length}</small>
                 </button>
                 {(term || openModuleCategories['我的封装'] !== false) && (
                   <div className="tree-children">
-                    {customModelsLoading && <div className="library-hint">加载封装模型…</div>}
+                    {customModelsLoading && <div className="library-hint">{t('加载封装模型…')}</div>}
                     {!customModelsLoading && customModels.length === 0 && (
-                      <div className="library-hint">点击顶部“封装模型”保存第一张可复用模型图。</div>
+                      <div className="library-hint">{t('点击顶部“封装模型”保存第一张可复用模型图。')}</div>
                     )}
                     {customModels.filter((m) => matches(m.name)).map((model) => (
                       <button
@@ -422,7 +424,7 @@ export function UnifiedSidebar({
                         <span>
                           <strong>{model.name}</strong>
                           <small>
-                            {model.nodeCount} 节点 · {model.parameterCount.toLocaleString()} 参数
+                            {model.nodeCount} {t('节点')} · {model.parameterCount.toLocaleString()} {t('参数')}
                           </small>
                         </span>
                       </button>
@@ -445,7 +447,7 @@ export function UnifiedSidebar({
             <span
               className="library-drag-grip"
               draggable
-              title="拖动调整库顺序"
+              title={t('拖动调整库顺序')}
               onClick={(event) => event.stopPropagation()}
               onDragStart={(event) => {
                 event.stopPropagation()
@@ -458,10 +460,10 @@ export function UnifiedSidebar({
             >⠿</span>
             <Database className="library-root-icon" />
             <span>
-              <strong>数据库</strong>
-              <small>{DATA_LIBRARY.length} 个示例</small>
+              <strong>{t('数据库')}</strong>
+              <small>{DATA_LIBRARY.length} {t('个示例')}</small>
             </span>
-            <button className="quick-upload" title="上传本地数据" aria-label="上传本地数据" disabled={uploading || !expectedInputShape}
+            <button className="quick-upload" title={t('上传本地数据')} aria-label={t('上传本地数据')} disabled={uploading || !expectedInputShape}
               onClick={(event) => {
                 event.stopPropagation()
                 setDataOpen(true)
@@ -474,7 +476,7 @@ export function UnifiedSidebar({
           {dataOpen && (
             <div className="library-tree">
               {DATA_CATEGORIES.map((category) => {
-                const items = (dataLayout[category] ?? []).filter((item) => matches([item.name, item.sample.filename, category].join(' ')))
+                const items = (dataLayout[category] ?? []).filter((item) => matches([item.name, t(item.name), item.sample.filename, t(category), category].join(' ')))
                 if (term && !items.length) return null
                 const isOpen = Boolean(term) || openDataCategories[category] !== false
                 return (
@@ -488,7 +490,7 @@ export function UnifiedSidebar({
                       onDrop={(event) => handleFolderDrop(event, 'data', category)}
                     >
                       <span className="tree-chevron">{isOpen ? '▾' : '▸'}</span>
-                      <span>{category}</span>
+                      <span>{t(category)}</span>
                       <small>{items.length}</small>
                     </button>
                     {isOpen && (
@@ -506,12 +508,12 @@ export function UnifiedSidebar({
                             onDragOver={(event) => event.preventDefault()}
                             onDrop={(event) => handleItemDrop(event, 'data', category, item.id)}
                             onClick={() => void onLoadSample(item.sample)}
-                            title={item.description}
+                            title={t(item.description)}
                           >
                             {item.category === '图像任务' ? <FileImage /> : <FileSpreadsheet />}
                             <span>
-                              <strong>{item.name}</strong>
-                              <small>{item.description}</small>
+                              <strong>{t(item.name)}</strong>
+                              <small>{t(item.description)}</small>
                             </span>
                           </button>
                         ))}
@@ -524,22 +526,22 @@ export function UnifiedSidebar({
               <div className="tree-folder" hidden={Boolean(term)}>
                 <button className="tree-folder-header" onClick={() => toggleDataCategory('本地上传')}>
                   <span className="tree-chevron">{openDataCategories['本地上传'] !== false ? '▾' : '▸'}</span>
-                  <span>本地上传</span>
-                  <small>{dataMode === 'image' ? '图片' : 'CSV/NPY'}</small>
+                  <span>{t('本地上传')}</span>
+                  <small>{dataMode === 'image' ? t('图片') : 'CSV/NPY'}</small>
                 </button>
                 {openDataCategories['本地上传'] !== false && (
                   <div className="tree-children upload-children">
                     <div className="library-hint">
-                      模型期望 <code>{expectedInputShape ? `[batch, ${expectedInputShape.join(', ')}]` : '未配置'}</code>
+                      {t('模型期望')} <code>{expectedInputShape ? `[batch, ${expectedInputShape.join(', ')}]` : t('未配置')}</code>
                     </div>
                     {dataMode === 'tabular' ? (
                       <>
                         <label className="compact-field library-field">
-                          <span>标签列</span>
+                          <span>{t('标签列')}</span>
                           <select value={labelColumn} onChange={(event) => setLabelColumn(event.target.value as LabelColumn)}>
-                            <option value="auto">自动识别</option>
-                            <option value="none">无标签</option>
-                            <option value="last">最后一列</option>
+                            <option value="auto">{t('自动识别')}</option>
+                            <option value="none">{t('无标签')}</option>
+                            <option value="last">{t('最后一列')}</option>
                           </select>
                         </label>
                         <button
@@ -547,21 +549,21 @@ export function UnifiedSidebar({
                           disabled={uploading || !expectedInputShape}
                           onClick={() => csvInputRef.current?.click()}
                         >
-                          {uploading ? '上传中…' : '↑ 上传 CSV / NPY'}
+                          {uploading ? t('上传中…') : t('↑ 上传 CSV / NPY')}
                         </button>
                       </>
                     ) : (
                       <>
                         <label className="compact-field library-field">
-                          <span>图片标签</span>
-                          <input value={imageLabel} onChange={(event) => setImageLabel(event.target.value)} placeholder="可选" />
+                          <span>{t('图片标签')}</span>
+                          <input value={imageLabel} onChange={(event) => setImageLabel(event.target.value)} placeholder={t('可选')} />
                         </label>
                         <button
                           className="library-upload-button"
                           disabled={uploading || !expectedInputShape}
                           onClick={() => imageInputRef.current?.click()}
                         >
-                          {uploading ? '上传中…' : '↑ 上传图片'}
+                          {uploading ? t('上传中…') : t('↑ 上传图片')}
                         </button>
                       </>
                     )}
@@ -579,7 +581,7 @@ export function UnifiedSidebar({
                       accept=".png,.jpg,.jpeg,.webp,.bmp,image/png,image/jpeg,image/webp"
                       onChange={(event) => void uploadFile(event.target.files?.[0], true)}
                     />
-                    {dataError && <div className="library-error">{dataError}</div>}
+                    {dataError && <div className="library-error">{t(dataError)}</div>}
                   </div>
                 )}
               </div>
@@ -587,8 +589,8 @@ export function UnifiedSidebar({
               <div className="tree-folder" hidden={Boolean(term)}>
                 <button className="tree-folder-header" onClick={() => toggleDataCategory('当前数据')}>
                   <span className="tree-chevron">{openDataCategories['当前数据'] !== false ? '▾' : '▸'}</span>
-                  <span>当前数据</span>
-                  <small>{dataset ? '已加载' : '空'}</small>
+                  <span>{t('当前数据')}</span>
+                  <small>{dataset ? t('已加载') : t('空')}</small>
                 </button>
                 {openDataCategories['当前数据'] !== false && (
                   <div className="tree-children">
@@ -596,15 +598,15 @@ export function UnifiedSidebar({
                       <div className="current-data-item">
                         <div>
                           <strong>{dataset.filename}</strong>
-                          <span>[{dataset.dataShape.join(', ')}] · {dataset.batchSize} 条</span>
+                          <span>[{dataset.dataShape.join(', ')}] · {dataset.batchSize} {t('条')}</span>
                         </div>
                         <div className="current-data-actions">
-                          <button className="text-button" onClick={onShowData}>查看</button>
-                          <button className="text-button danger" onClick={onClearData}>移除</button>
+                          <button className="text-button" onClick={onShowData}>{t('查看')}</button>
+                          <button className="text-button danger" onClick={onClearData}>{t('移除')}</button>
                         </div>
                       </div>
                     ) : (
-                      <div className="library-hint">数据库为空。选择示例或上传文件。</div>
+                      <div className="library-hint">{t('数据库为空。选择示例或上传文件。')}</div>
                     )}
                   </div>
                 )}
@@ -614,7 +616,7 @@ export function UnifiedSidebar({
         </section>
       </div>
 
-      {term && <div className="search-empty">没有匹配的资源</div>}
+      {term && <div className="search-empty">{t('没有匹配的资源')}</div>}
     </aside>
   )
 }

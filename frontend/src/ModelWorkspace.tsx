@@ -1,5 +1,6 @@
+import { useText } from './lib/i18n'
 import { Blocks, CircleCheck, CircleAlert, Database, FileCode2, FolderOpen, Maximize, Minus, Plus, Map, PackagePlus, Play, Save, Search, SquareTerminal, Trash2, Workflow, X, Pencil } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -19,7 +20,6 @@ import {
   type NodeMouseHandler,
 } from '@xyflow/react'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
-import { DataWorkspace } from './components/DataWorkspace'
 import { ModuleNode } from './components/ModuleNode'
 import { Inspector } from './components/Inspector'
 import { RunPanel } from './components/RunPanel'
@@ -55,6 +55,8 @@ import type {
   ToastMessage,
   VisualizationLaunchPayload,
 } from './types'
+
+const DataWorkspace = lazy(() => import('./components/DataWorkspace').then(({ DataWorkspace }) => ({ default: DataWorkspace })))
 
 const nodeTypes = { module: ModuleNode }
 
@@ -136,6 +138,7 @@ function ModelWorkspaceInner({
   onOpenVisualization,
   onReuseCustomModel,
 }: ModelWorkspaceProps) {
+  const t = useText()
   const initialTemplate = useMemo(
     () => initialGraph
       ? null
@@ -150,7 +153,10 @@ function ModelWorkspaceInner({
   )
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>(initial.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>(decoratedEdges(initial.edges))
-  const [modelName, setModelName] = useState(initialTitle ?? initialGraph?.name ?? initialTemplate?.name ?? '未命名模型')
+  // 默认名称跟随语言。用户命名和已保存的名称保持原样。
+  const [defaultName, setDefaultName] = useState(initialTemplate?.name ?? '未命名模型')
+  const [customName, setModelName] = useState(initialTitle ?? initialGraph?.name)
+  const modelName = customName ?? t(defaultName)
   const [dataset, setDataset] = useState<DatasetInfo | null>(null)
   const [sampleDefinition, setSampleDefinition] = useState<SampleDefinition | null>(initialTemplate?.sample ?? null)
   const [uploadingData, setUploadingData] = useState(false)
@@ -176,7 +182,6 @@ function ModelWorkspaceInner({
   const [customModels, setCustomModels] = useState<CustomModelSummary[]>([])
   const [customModelsLoading, setCustomModelsLoading] = useState(false)
   const [health, setHealth] = useState<'checking' | 'ok' | 'down'>('checking')
-  const [native, setNative] = useState(false)
   const [torchVersion, setTorchVersion] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
   const inferenceRequest = useRef(0)
@@ -206,7 +211,6 @@ function ModelWorkspaceInner({
     healthCheck()
       .then((result) => {
         if (!active) return
-        setNative(result.native)
         setHealth('ok')
         setTorchVersion(result.torch)
       })
@@ -223,8 +227,8 @@ function ModelWorkspaceInner({
   }, [onTitleChange])
 
   useEffect(() => {
-    titleCallbackRef.current(modelName || '未命名模型')
-  }, [modelName])
+    titleCallbackRef.current(modelName || t('未命名模型'))
+  }, [modelName, t])
 
   const refreshCustomModels = useCallback(async () => {
     setCustomModelsLoading(true)
@@ -247,7 +251,7 @@ function ModelWorkspaceInner({
     setRunResult(null)
     const timer = window.setTimeout(() => {
       const graph = JSON.parse(inferenceKey) as Pick<GraphPayload, 'nodes' | 'edges'>
-      inferGraph({ version: 1, name: modelName, ...graph })
+      inferGraph({ version: 1, name: 'Preview', ...graph })
         .then((result) => {
           if (requestId !== inferenceRequest.current) return
           setInference(result)
@@ -282,7 +286,7 @@ function ModelWorkspaceInner({
         })
     }, 320)
     return () => window.clearTimeout(timer)
-  }, [inferenceKey, modelName, setEdges, setNodes])
+  }, [inferenceKey, setEdges, setNodes])
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) ?? null
@@ -498,7 +502,8 @@ function ModelWorkspaceInner({
       }
       onOpenVisualization({
         sourceTabId: tabId,
-        modelName: modelName || '未命名模型',
+        modelName: modelName || t('未命名模型'),
+        defaultName: customName === undefined ? defaultName : undefined,
         graph: payload,
         dataId: dataset.dataId,
         dataFilename: dataset.filename,
@@ -595,7 +600,7 @@ function ModelWorkspaceInner({
   const applyTemplate = (templateId: string) => {
     const template = GRAPH_TEMPLATES.find((item) => item.id === templateId)
     if (!template) return
-    if (nodes.length > 0 && !window.confirm('加载示例会替换当前画布内容。未保存的修改将丢失，确定继续吗？')) {
+    if (nodes.length > 0 && !window.confirm(t('加载示例会替换当前画布内容。未保存的修改将丢失，确定继续吗？'))) {
       return
     }
     if (dataset) void deleteData(dataset.dataId).catch(() => undefined)
@@ -606,16 +611,17 @@ function ModelWorkspaceInner({
     setDataError(null)
     setNodes(cloned.nodes)
     setEdges(decoratedEdges(cloned.edges))
-    setModelName(template.name)
+    setDefaultName(template.name)
+    setModelName(undefined)
     setSelectedNodeId(null)
     setSelectedEdgeId(null)
     setRunResult(null)
-    notify(`已加载示例：${template.name}`, 'info')
+    notify(`${t('已加载示例：', 'Loaded ')}${t(template.name)}`, 'info')
     window.setTimeout(() => void fitView({ padding: 0.07, duration: 250 }), 100)
   }
 
   const clearCanvas = () => {
-    if (!window.confirm('确定清空画布吗？未保存的节点和连线会丢失。')) return
+    if (!window.confirm(t('确定清空画布吗？未保存的节点和连线会丢失。'))) return
     if (dataset) void deleteData(dataset.dataId).catch(() => undefined)
     setNodes([])
     setEdges([])
@@ -625,7 +631,8 @@ function ModelWorkspaceInner({
     setSelectedNodeId(null)
     setSelectedEdgeId(null)
     setRunResult(null)
-    setModelName('未命名模型')
+    setDefaultName('未命名模型')
+    setModelName(undefined)
   }
 
   const runDisabled = isRunning || inferring || uploadingData || !inference.valid || Boolean(dataset && !datasetCompatible)
@@ -664,12 +671,12 @@ function ModelWorkspaceInner({
     <div className="model-workspace">
       <div className="workspace-toolbar">
         <div className="toolbar file-actions">
-          <button onClick={() => setLoadOpen(true)} title="打开模型 (Ctrl+O)"><FolderOpen />打开</button>
-          <button onClick={() => setSaveOpen(true)} title="保存模型 (Ctrl+S)"><Save />保存</button>
+          <button onClick={() => setLoadOpen(true)} title={t('打开模型 (Ctrl+O)')}><FolderOpen />{t('打开')}</button>
+          <button onClick={() => setSaveOpen(true)} title={t('保存模型 (Ctrl+S)')}><Save />{t('保存')}</button>
           <span className="divider" />
-          <button onClick={() => setEncapsulateOpen(true)} title="封装模型"><PackagePlus />封装模型</button>
-          <button onClick={() => void handleExport()} title="导出代码"><FileCode2 />导出代码</button>
-          <button onClick={clearCanvas} className="clear-action" title="清空画布" aria-label="清空画布"><Trash2 /></button>
+          <button onClick={() => setEncapsulateOpen(true)} title={t('封装模型')}><PackagePlus />{t('封装模型')}</button>
+          <button onClick={() => void handleExport()} title={t('导出代码')}><FileCode2 />{t('导出代码')}</button>
+          <button onClick={clearCanvas} className="clear-action" title={t('清空画布')} aria-label={t('清空画布')}><Trash2 /></button>
         </div>
         <div className="toolbar launch-actions">
           <select
@@ -679,11 +686,11 @@ function ModelWorkspaceInner({
               applyTemplate(event.target.value)
               event.currentTarget.value = ''
             }}
-            aria-label="加载示例"
+            aria-label={t('加载示例')}
           >
-            <option value="">加载示例…</option>
+            <option value="">{t('加载示例…')}</option>
             {GRAPH_TEMPLATES.map((template) => (
-              <option key={template.id} value={template.id}>{template.name}</option>
+              <option key={template.id} value={template.id}>{t(template.name)}</option>
             ))}
           </select>
           <button
@@ -692,28 +699,28 @@ function ModelWorkspaceInner({
             disabled={runDisabled}
             title={
               !inference.valid
-                ? '请先修复计算图错误'
+                ? t('请先修复计算图错误')
                 : dataset && !datasetCompatible
-                  ? '导入数据与 Input 形状不匹配'
+                  ? t('导入数据与 Input 形状不匹配')
                   : visualizeRequested
-                    ? '使用导入数据训练并打开实时可视化标签页'
+                    ? t('使用导入数据训练并打开实时可视化标签页')
                     : dataset
-                      ? '使用导入数据执行真实 PyTorch 前向传播'
-                      : '使用随机示例 Tensor 执行真实 PyTorch 前向传播'
+                      ? t('使用导入数据执行真实 PyTorch 前向传播')
+                      : t('使用随机示例 Tensor 执行真实 PyTorch 前向传播')
             }
           >
             {isRunning ? <span className="spinner small" /> : <Play fill="currentColor" />}
-            {isRunning ? '运行中' : visualizeRequested ? '训练并可视化' : '运行'}<kbd>Ctrl ↵</kbd>
+            {isRunning ? t('运行中') : visualizeRequested ? t('训练并可视化') : t('运行')}<kbd>Ctrl ↵</kbd>
           </button>
         </div>
       </div>
 
       <div className={`workspace ${libraryOpen ? '' : 'library-closed'}`}>
-        <nav className="tool-strip" aria-label="工具窗口">
-          <button title="资源库 (Alt+1)" aria-label="资源库" aria-pressed={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}><Blocks /></button>
-          <button title="查找资源 (Ctrl+K)" aria-label="查找资源" onClick={searchResources}><Search /></button>
-          <button title="数据预览" aria-label="数据预览" aria-pressed={centerView === 'data'} onClick={() => setCenterView(centerView === 'data' ? 'model' : 'data')}><Database /></button>
-          <button title="运行窗口 (Alt+4)" aria-label="运行窗口" aria-pressed={dockOpen} onClick={() => setDockOpen(!dockOpen)}><SquareTerminal /></button>
+        <nav className="tool-strip" aria-label={t('工具窗口')}>
+          <button title={t('资源库 (Alt+1)')} aria-label={t('资源库')} aria-pressed={libraryOpen} onClick={() => setLibraryOpen(!libraryOpen)}><Blocks /></button>
+          <button title={t('查找资源 (Ctrl+K)')} aria-label={t('查找资源')} onClick={searchResources}><Search /></button>
+          <button title={t('数据预览')} aria-label={t('数据预览')} aria-pressed={centerView === 'data'} onClick={() => setCenterView(centerView === 'data' ? 'model' : 'data')}><Database /></button>
+          <button title={t('运行窗口 (Alt+4)')} aria-label={t('运行窗口')} aria-pressed={dockOpen} onClick={() => setDockOpen(!dockOpen)}><SquareTerminal /></button>
         </nav>
         <UnifiedSidebar
           hasTransformer={nodes.some((node) => MODULE_BY_TYPE[node.data.moduleType]?.category === 'Transformer')}
@@ -735,17 +742,17 @@ function ModelWorkspaceInner({
         <div className={`editor ${dockOpen ? '' : 'dock-closed'}`}>
           <div className="editor-head">
             <div className="center-view-switch">
-              <button aria-pressed={centerView === 'model'} onClick={() => setCenterView('model')}><Workflow />模型</button>
-              <button aria-pressed={centerView === 'data'} onClick={() => setCenterView('data')}><Database />数据</button>
+              <button aria-pressed={centerView === 'model'} onClick={() => setCenterView('model')}><Workflow />{t('模型')}</button>
+              <button aria-pressed={centerView === 'data'} onClick={() => setCenterView('data')}><Database />{t('数据')}</button>
             </div>
             <span className="divider" />
-            <label className="model-name-field" title="重命名模型">
-              <input value={modelName} maxLength={100} onChange={(event) => setModelName(event.target.value)} aria-label="模型名称" />
+            <label className="model-name-field" title={t('重命名模型')}>
+              <input value={modelName} maxLength={100} onChange={(event) => setModelName(event.target.value)} aria-label={t('模型名称')} />
               <Pencil />
             </label>
             <button onClick={() => setDockOpen(true)} className={`canvas-status ${inferring ? 'checking' : inference.valid ? 'ok' : 'bad'}`}>
               {inference.valid ? <CircleCheck /> : <CircleAlert />}
-              {inferring ? '校验中…' : inference.valid ? `计算图合法 · ${inference.parameterCount.toLocaleString()} 参数` : `${inference.errors.length} 个问题`}
+              {inferring ? t('校验中…') : inference.valid ? `${t('计算图合法', 'Valid graph')} · ${inference.parameterCount.toLocaleString()} ${t('参数')}` : `${inference.errors.length} ${t('个问题', inference.errors.length === 1 ? 'issue' : 'issues')}`}
             </button>
           </div>
           <div className="editor-split">
@@ -790,6 +797,7 @@ function ModelWorkspaceInner({
               maskColor="rgba(22, 23, 26, 0.65)" />}
           </ReactFlow>
           ) : (
+            <Suspense fallback={<div className="running-state">{t('加载中…')}</div>}>
             <DataWorkspace
               dataset={dataset}
               expectedInputShape={expectedInputShape}
@@ -800,11 +808,12 @@ function ModelWorkspaceInner({
               onLoadSample={() => sampleDefinition ? handleLoadSampleData(sampleDefinition) : Promise.resolve()}
               onClear={clearDataset}
             />
+            </Suspense>
           )}
         </main>
 
           {inspect && <aside className="right-rail">
-            <button className="close-inspector" aria-label="关闭属性" onClick={() => { setSelectedNodeId(null); setSelectedEdgeId(null) }}><X /></button>
+            <button className="close-inspector" aria-label={t('关闭属性')} onClick={() => { setSelectedNodeId(null); setSelectedEdgeId(null) }}><X /></button>
             <Inspector
               node={selectedNode}
               edge={selectedEdge}
@@ -844,17 +853,16 @@ function ModelWorkspaceInner({
       </div>
 
       <footer className="statusbar">
-        <span><Workflow /> {nodes.length} 节点 · {edges.length} 连线</span>
-        <span className={dataset && !datasetCompatible ? 'text-warn' : ''}><Database /> {dataset ? dataset.filename : '随机输入'}</span>
+        <span><Workflow /> {nodes.length} {t('节点')} · {edges.length} {t('连线')}</span>
+        <span className={dataset && !datasetCompatible ? 'text-warn' : ''}><Database /> {dataset ? dataset.filename : t('随机输入')}</span>
         <span className="statusbar-spacer" />
-        {native && <span className="native-status" title="已加载 Rust 表格和梯度加速扩展">Rust</span>}
         <span className={`backend-indicator ${health}`}>
           <span className="status-light" />
           {health === 'ok'
-            ? `后端在线 · PyTorch ${torchVersion ?? '已连接'}`
+            ? `${t('后端在线', 'Online')} · PyTorch ${torchVersion ?? t('已连接')}`
             : health === 'down'
-              ? '后端离线'
-              : '正在连接后端…'}
+              ? t('后端离线')
+              : t('正在连接后端…')}
         </span>
       </footer>
 
@@ -880,7 +888,7 @@ function ModelWorkspaceInner({
       <div className="toast-stack">
         {toasts.map((toast) => (
           <div key={toast.id} className={`toast ${toast.kind}`}>
-            {toast.message}
+            {t(toast.message)}
           </div>
         ))}
       </div>
@@ -890,6 +898,7 @@ function ModelWorkspaceInner({
 
 
 function CanvasTools({ showMap, onMap }: { showMap: boolean; onMap: () => void }) {
+  const t = useText()
   const { zoom } = useViewport()
   const { zoomOut, zoomIn, fitView, zoomTo } = useReactFlow()
   const width = useStore((state) => state.width)
@@ -902,12 +911,12 @@ function CanvasTools({ showMap, onMap }: { showMap: boolean; onMap: () => void }
   }, [width, height, fitView])
   return (
     <Panel position="bottom-center" className="canvas-tools">
-      <button title="缩小" onClick={() => void zoomOut()}><Minus /></button>
-      <button title="实际大小" onClick={() => void zoomTo(1)}>{Math.round(zoom * 100)}%</button>
-      <button title="放大" onClick={() => void zoomIn()}><Plus /></button>
+      <button title={t('缩小')} onClick={() => void zoomOut()}><Minus /></button>
+      <button title={t('实际大小')} onClick={() => void zoomTo(1)}>{Math.round(zoom * 100)}%</button>
+      <button title={t('放大')} onClick={() => void zoomIn()}><Plus /></button>
       <span className="divider" />
-      <button title="适应画布" onClick={() => void fitView({ padding: 0.07, maxZoom: 1.12, duration: 180 })}><Maximize /></button>
-      <button title="缩略图" aria-pressed={showMap} onClick={onMap}><Map /></button>
+      <button title={t('适应画布')} onClick={() => void fitView({ padding: 0.07, maxZoom: 1.12, duration: 180 })}><Maximize /></button>
+      <button title={t('缩略图')} aria-pressed={showMap} onClick={onMap}><Map /></button>
     </Panel>
   )
 }

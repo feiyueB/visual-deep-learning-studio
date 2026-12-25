@@ -1,3 +1,4 @@
+import { useText } from '../lib/i18n'
 import { useEffect, useState } from 'react'
 import { listModels } from '../lib/api'
 import type { ExportResponse, ModelSummary } from '../types'
@@ -17,6 +18,7 @@ export function Modal({
   onClose: () => void
   wide?: boolean
 }) {
+  const t = useText()
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -35,7 +37,7 @@ export function Modal({
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button className="icon-button" onClick={onClose} aria-label="关闭">
+          <button className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             ×
           </button>
         </div>
@@ -56,6 +58,7 @@ export function SaveModelModal({
   onClose: () => void
   onSave: (name: string) => Promise<void>
 }) {
+  const t = useText()
   const [name, setName] = useState(defaultName)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -70,7 +73,7 @@ export function SaveModelModal({
 
   const submit = async () => {
     if (!name.trim()) {
-      setError('请输入模型名称。')
+      setError(t('请输入模型名称。'))
       return
     }
     setSaving(true)
@@ -78,16 +81,16 @@ export function SaveModelModal({
     try {
       await onSave(name.trim())
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败。')
+      setError(err instanceof Error ? err.message : t('保存失败。'))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <Modal open={open} title="保存模型结构" subtitle="结构会保存到服务端 data/models 目录，下次可重新打开。" onClose={onClose}>
+    <Modal open={open} title={t('保存模型结构')} subtitle={t('结构会保存到服务端 data/models 目录，下次可重新打开。')} onClose={onClose}>
       <label className="modal-field">
-        <span>模型名称</span>
+        <span>{t('模型名称')}</span>
         <input
           autoFocus
           value={name}
@@ -96,14 +99,14 @@ export function SaveModelModal({
           onKeyDown={(event) => {
             if (event.key === 'Enter') void submit()
           }}
-          placeholder="例如：我的线性分类器"
+          placeholder={t('例如：我的线性分类器')}
         />
       </label>
-      {error && <div className="inline-message error">{error}</div>}
+      {error && <div className="inline-message error">{t(error)}</div>}
       <div className="modal-actions">
-        <button className="secondary-button" onClick={onClose}>取消</button>
+        <button className="secondary-button" onClick={onClose}>{t('取消')}</button>
         <button className="primary-button" onClick={() => void submit()} disabled={saving}>
-          {saving ? '保存中…' : '保存模型'}
+          {saving ? t('保存中…') : t('保存模型')}
         </button>
       </div>
     </Modal>
@@ -119,6 +122,7 @@ export function LoadModelModal({
   onClose: () => void
   onLoad: (id: string) => Promise<void>
 }) {
+  const t = useText()
   const [models, setModels] = useState<ModelSummary[]>([])
   const [loading, setLoading] = useState(false)
   const [openingId, setOpeningId] = useState<string | null>(null)
@@ -150,25 +154,25 @@ export function LoadModelModal({
     try {
       await onLoad(id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '打开模型失败。')
+      setError(err instanceof Error ? err.message : t('打开模型失败。'))
     } finally {
       setOpeningId(null)
     }
   }
 
   return (
-    <Modal open={open} title="打开已保存模型" subtitle="从服务端选择之前保存的计算图。" onClose={onClose}>
+    <Modal open={open} title={t('打开已保存模型')} subtitle={t('从服务端选择之前保存的计算图。')} onClose={onClose}>
       {loading && (
         <div className="running-state compact">
           <span className="spinner" />
-          <span>加载模型列表…</span>
+          <span>{t('加载模型列表…')}</span>
         </div>
       )}
-      {error && <div className="inline-message error">{error}</div>}
+      {error && <div className="inline-message error">{t(error)}</div>}
       {!loading && !error && models.length === 0 && (
         <div className="empty-list">
-          <strong>还没有保存的模型</strong>
-          <span>先点击顶部“保存”，再回到这里打开。</span>
+          <strong>{t('还没有保存的模型')}</strong>
+          <span>{t('先点击顶部“保存”，再回到这里打开。')}</span>
         </div>
       )}
       <div className="model-list">
@@ -177,7 +181,7 @@ export function LoadModelModal({
             <div>
               <strong>{model.name}</strong>
               <small>
-                {model.nodeCount} 节点 · {model.edgeCount} 连线 · {formatDate(model.savedAt)}
+                {model.nodeCount} {t('节点')} · {model.edgeCount} {t('连线')} · {t(formatDate(model.savedAt))}
               </small>
             </div>
             <button
@@ -185,7 +189,7 @@ export function LoadModelModal({
               onClick={() => void openModel(model.id)}
               disabled={openingId !== null}
             >
-              {openingId === model.id ? '打开中…' : '打开'}
+              {openingId === model.id ? t('打开中…') : t('打开')}
             </button>
           </div>
         ))}
@@ -201,6 +205,7 @@ export function ExportCodeModal({
   data: ExportResponse | null
   onClose: () => void
 }) {
+  const t = useText()
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -231,8 +236,8 @@ export function ExportCodeModal({
   return (
     <Modal
       open={Boolean(data)}
-      title="导出的 PyTorch 代码"
-      subtitle={data ? `已写入 ${data.relativePath}，也可以直接下载。` : undefined}
+      title={t('导出的 PyTorch 代码')}
+      subtitle={data ? `${t('已写入', 'Saved to')} ${data.relativePath}` : undefined}
       onClose={onClose}
       wide
     >
@@ -242,9 +247,9 @@ export function ExportCodeModal({
             <span className="file-chip">{data.filename}</span>
             <div>
               <button className="secondary-button small" onClick={() => void copyCode()}>
-                {copied ? '已复制' : '复制代码'}
+                {copied ? t('已复制') : t('复制代码')}
               </button>
-              <button className="primary-button small" onClick={download}>下载 .py</button>
+              <button className="primary-button small" onClick={download}>{t('下载 .py')}</button>
             </div>
           </div>
           <pre className="code-view"><code>{data.code}</code></pre>
@@ -258,7 +263,7 @@ function formatDate(value: string): string {
   if (!value) return '未知时间'
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { hour12: false })
+  return date.toLocaleString(document.documentElement.lang, { hour12: false })
 }
 
 export function EncapsulateModelModal({
@@ -272,6 +277,7 @@ export function EncapsulateModelModal({
   onClose: () => void
   onSave: (name: string, description: string) => Promise<void>
 }) {
+  const t = useText()
   const [name, setName] = useState(defaultName)
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
@@ -288,7 +294,7 @@ export function EncapsulateModelModal({
 
   const submit = async () => {
     if (!name.trim()) {
-      setError('请输入封装模型名称。')
+      setError(t('请输入封装模型名称。'))
       return
     }
     setSaving(true)
@@ -296,7 +302,7 @@ export function EncapsulateModelModal({
     try {
       await onSave(name.trim(), description.trim())
     } catch (err) {
-      setError(err instanceof Error ? err.message : '封装模型失败。')
+      setError(err instanceof Error ? err.message : t('封装模型失败。'))
     } finally {
       setSaving(false)
     }
@@ -305,29 +311,29 @@ export function EncapsulateModelModal({
   return (
     <Modal
       open={open}
-      title="封装为可复用模型"
-      subtitle="保存整张已验证模型图；它会出现在左侧“模块库 → 我的封装”中，点击即可在新标签页打开。"
+      title={t('封装为可复用模型')}
+      subtitle={t('保存整张已验证模型图；它会出现在左侧“模块库 → 我的封装”中，点击即可在新标签页打开。')}
       onClose={onClose}
     >
       <label className="modal-field">
-        <span>模型名称</span>
+        <span>{t('模型名称')}</span>
         <input autoFocus value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
       </label>
       <label className="modal-field" style={{ marginTop: 12 }}>
-        <span>用途说明（可选）</span>
+        <span>{t('用途说明（可选）')}</span>
         <textarea
           value={description}
           maxLength={300}
           rows={3}
           onChange={(event) => setDescription(event.target.value)}
-          placeholder="例如：Iris 分类基线模型"
+          placeholder={t('例如：Iris 分类基线模型')}
         />
       </label>
-      {error && <div className="inline-message error">{error}</div>}
+      {error && <div className="inline-message error">{t(error)}</div>}
       <div className="modal-actions">
-        <button className="secondary-button" onClick={onClose}>取消</button>
+        <button className="secondary-button" onClick={onClose}>{t('取消')}</button>
         <button className="primary-button" onClick={() => void submit()} disabled={saving}>
-          {saving ? '封装中…' : '封装模型'}
+          {saving ? t('封装中…') : t('封装模型')}
         </button>
       </div>
     </Modal>

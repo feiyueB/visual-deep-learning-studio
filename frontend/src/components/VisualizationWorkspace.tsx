@@ -1,3 +1,4 @@
+import { useText } from '../lib/i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { streamTraining } from '../lib/api'
 import type {
@@ -32,6 +33,7 @@ interface GradientHistoryItem {
 type RunStatus = 'connecting' | 'running' | 'completed' | 'error' | 'cancelled'
 
 export function VisualizationWorkspace({ payload }: { payload: VisualizationLaunchPayload }) {
+  const t = useText()
   const [status, setStatus] = useState<RunStatus>('connecting')
   const [startInfo, setStartInfo] = useState<TrainingStart | null>(null)
   const [metrics, setMetrics] = useState<TrainingMetric[]>([])
@@ -135,32 +137,32 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
     <div className="visualization-workspace">
       <header className="visualization-header">
         <div>
-          <h1>训练可视化 · {payload.modelName}</h1>
+          <h1>{t('训练可视化', 'Training')} · {payload.defaultName ? t(payload.defaultName) : payload.modelName}</h1>
           <p>
-            {payload.dataFilename} · {startInfo?.device ?? payload.computeLabel} · {startInfo?.optimizerName ?? '正在初始化'}
+            {payload.dataFilename} · {startInfo?.device ?? t(payload.computeLabel)} · {startInfo?.optimizerName ?? t('正在初始化')}
           </p>
         </div>
         <div className="visualization-status-wrap">
           <span className={`visualization-status ${status}`}>
             {status === 'connecting'
-              ? '正在启动训练进程…'
+              ? t('正在启动训练进程…')
               : status === 'running'
-                ? '训练中'
+                ? t('训练中')
                 : status === 'completed'
-                  ? '训练完成'
+                  ? t('训练完成')
                   : status === 'cancelled'
-                    ? '已停止'
-                    : '训练失败'}
+                    ? t('已停止')
+                    : t('训练失败')}
           </span>
           {(status === 'running' || status === 'connecting') && (
-            <button className="secondary-button small" onClick={cancel}>停止</button>
+            <button className="secondary-button small" onClick={cancel}>{t('停止')}</button>
           )}
         </div>
       </header>
 
       <div className="visualization-scroll">
-        {startInfo?.deviceNotice && <div className="inline-message warning">{startInfo.deviceNotice}</div>}
-        {error && <div className="inline-message error"><strong>可视化训练错误</strong><span>{error}</span></div>}
+        {startInfo?.deviceNotice && <div className="inline-message warning">{t(startInfo.deviceNotice)}</div>}
+        {error && <div className="inline-message error"><strong>{t('可视化训练错误')}</strong><span>{t(error)}</span></div>}
 
         <div className="viz-progress-card">
           <div className="viz-progress-top">
@@ -169,27 +171,27 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           </div>
           <div className="progress-track"><span style={{ width: `${progress}%` }} /></div>
           <div className="viz-start-grid">
-            <VizStartStat label="数据" value={startInfo?.dataFilename ?? payload.dataFilename} />
-            <VizStartStat label="输入形状" value={startInfo ? `[${startInfo.inputShape.join(', ')}]` : `[${payload.dataShape.join(', ')}]`} />
+            <VizStartStat label={t('数据')} value={startInfo?.dataFilename ?? payload.dataFilename} />
+            <VizStartStat label={t('输入形状')} value={startInfo ? `[${startInfo.inputShape.join(', ')}]` : `[${payload.dataShape.join(', ')}]`} />
             <VizStartStat label="Batch" value={String(startInfo?.batchSize ?? payload.dataShape[0] ?? '—')} />
-            <VizStartStat label="设备" value={startInfo?.device === 'cpu' ? `CPU · ${startInfo.threads} 线程` : startInfo?.device ?? payload.computeLabel} />
-            <VizStartStat label="参数量" value={(startInfo?.parameterCount ?? 0).toLocaleString()} />
-            <VizStartStat label="学习率" value={String(startInfo?.learningRate ?? payload.learningRate)} />
+            <VizStartStat label={t('设备')} value={startInfo?.device === 'cpu' ? `CPU · ${startInfo.threads} ${t('线程', 'threads')}` : startInfo?.device ?? t(payload.computeLabel)} />
+            <VizStartStat label={t('参数量')} value={(startInfo?.parameterCount ?? 0).toLocaleString()} />
+            <VizStartStat label={t('学习率')} value={String(startInfo?.learningRate ?? payload.learningRate)} />
             <VizStartStat label="Loss" value={startInfo?.lossName ?? '—'} />
             <VizStartStat label="Optimizer" value={startInfo?.optimizerName ?? '—'} />
           </div>
         </div>
 
         <div className="viz-metric-cards">
-          <MetricCard label="当前 Loss" value={latestMetric?.loss?.toFixed(6) ?? '—'} tone="loss" />
+          <MetricCard label={t('当前 Loss')} value={latestMetric?.loss?.toFixed(6) ?? '—'} tone="loss" />
           {taskType !== 'regression' ? (
-            <MetricCard label={taskType === 'language_model' ? 'Token Accuracy' : '当前 Accuracy'} value={latestMetric?.accuracy !== undefined ? `${(latestMetric.accuracy * 100).toFixed(2)}%` : '—'} tone="score" />
+            <MetricCard label={taskType === 'language_model' ? 'Token Accuracy' : t('当前 Accuracy')} value={latestMetric?.accuracy !== undefined ? `${(latestMetric.accuracy * 100).toFixed(2)}%` : '—'} tone="score" />
           ) : (
-            <MetricCard label="当前 R²" value={latestMetric?.r2?.toFixed(4) ?? '—'} tone="score" />
+            <MetricCard label={t('当前 R²')} value={latestMetric?.r2?.toFixed(4) ?? '—'} tone="score" />
           )}
-          <MetricCard label="当前 Epoch" value={`${currentEpoch} / ${totalEpochs}`} tone="epoch" />
+          <MetricCard label={t('当前 Epoch')} value={`${currentEpoch} / ${totalEpochs}`} tone="epoch" />
           <MetricCard
-            label={taskType !== 'regression' ? '类别' : 'MAE'}
+            label={taskType !== 'regression' ? t('类别') : 'MAE'}
             value={taskType !== 'regression'
               ? String(startInfo?.classNames.length ?? '—')
               : latestMetric?.mae?.toFixed(4) ?? '—'}
@@ -199,15 +201,15 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
 
         <div className="viz-chart-grid">
           <MetricChart
-            title="Loss 随时间变化"
-            subtitle="每个 epoch 的训练损失"
+            title={t('Loss 随时间变化')}
+            subtitle={t('每个 epoch 的训练损失')}
             points={lossPoints}
             color="#e5a560"
             formatValue={(value) => value.toFixed(5)}
           />
           <MetricChart
-            title={`${taskType !== 'regression' ? 'Accuracy' : 'R²'} 随时间变化`}
-            subtitle={taskType === 'language_model' ? '下一 Token 预测准确率' : taskType === 'classification' ? '当前数据上的分类准确率' : '当前数据上的回归 R²'}
+            title={`${taskType !== 'regression' ? 'Accuracy' : 'R²'} ${t('随时间变化', 'by epoch')}`}
+            subtitle={taskType === 'language_model' ? t('下一 Token 预测准确率') : taskType === 'classification' ? t('当前数据上的分类准确率') : t('当前数据上的回归 R²')}
             points={scorePoints}
             color="#62c994"
             domain={taskType === 'classification' ? [0, 1] : undefined}
@@ -218,8 +220,8 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
         <section className="gradient-panel">
           <div className="gradient-heading">
             <div>
-              <h2>实时梯度图像</h2>
-              <p>来自每一轮反向传播后的真实权重梯度绝对值热力图；颜色越亮表示梯度幅值越大。</p>
+              <h2>{t('实时梯度图像')}</h2>
+              <p>{t('来自每一轮反向传播后的真实权重梯度绝对值热力图；颜色越亮表示梯度幅值越大。')}</p>
             </div>
             <span className="gradient-epoch-badge">Epoch {currentEpoch || '—'}</span>
           </div>
@@ -227,10 +229,10 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
             <div className="gradient-grid">
               {latestGradients.map((gradient) => (
                 <div className="gradient-card" key={gradient.parameter} title={gradient.parameter}>
-                  <img src={gradient.image} alt={`${gradient.layer} 梯度热力图`} />
+                  <img src={gradient.image} alt={`${gradient.layer} ${t('梯度热力图', 'gradient heatmap')}`} />
                   <div>
                     <strong>{gradient.layer}</strong>
-                    <span>权重形状 [{gradient.shape.join(', ')}]</span>
+                    <span>{t('权重形状')} [{gradient.shape.join(', ')}]</span>
                     <code>‖grad‖₂ = {gradient.norm}</code>
                   </div>
                 </div>
@@ -239,14 +241,14 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
           ) : (
             <div className="gradient-waiting">
               {status === 'running' || status === 'connecting'
-                ? '等待第一个 epoch 的梯度…'
-                : '还没有生成梯度图像。'}
+                ? t('等待第一个 epoch 的梯度…')
+                : t('还没有生成梯度图像。')}
             </div>
           )}
 
           {gradientHistory.length > 0 && (
             <div className="gradient-history">
-              <div className="gradient-history-title">梯度快照历史（最近 8 个 epoch）</div>
+              <div className="gradient-history-title">{t('梯度快照历史（最近 8 个 epoch）')}</div>
               <div className="gradient-history-row">
                 {gradientHistory.map((item) => (
                   <div className="gradient-history-item" key={item.epoch}>
@@ -266,8 +268,8 @@ export function VisualizationWorkspace({ payload }: { payload: VisualizationLaun
         {(status === 'completed' || status === 'cancelled') && (
           <div className="viz-finish-note">
             {status === 'completed'
-              ? `训练完成，共 ${totalEpochs} 个 epoch。当前模型权重为本次训练结果；本次可视化结果不会自动写回模型标签页。`
-              : '训练已由用户停止，已生成的曲线和梯度图保留在此标签页。'}
+              ? t(`训练完成，共 ${totalEpochs} 个 epoch。本次训练权重不会写回模型。`, `Completed ${totalEpochs} epochs. Trained weights stay in this tab.`)
+              : t('训练已由用户停止，已生成的曲线和梯度图保留在此标签页。')}
           </div>
         )}
       </div>

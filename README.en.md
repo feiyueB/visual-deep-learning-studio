@@ -1,25 +1,37 @@
 # Visual Deep Learning Studio
 
-[简体中文](README.md) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+[简体中文](README.md) · [User guide (Chinese)](docs/guide.md) · [Development (Chinese)](docs/development.md)
 
-Connect layers on a canvas, inspect tensor shapes, then run a real PyTorch model. Follow loss, accuracy and gradient heatmaps during training. The interface and detailed guides are currently in Chinese.
+Build a neural network by dragging layers onto a canvas. Inspect tensor shapes, run predictions and watch training unfold. Try Iris classification, handwritten digits or next-token prediction. Everything runs locally.
 
-![Model editor](docs/screenshot.png)
+## Your first model in five minutes
 
-## Windows x64
+**Windows x64** — Extract the entire `visual-deep-learning-studio-0.1.0-windows-x64.zip` archive and double-click **Start.cmd**. Your browser opens automatically. The CPU version works offline. Have the source files instead? [Start from source](#start-from-source).
 
-Extract the entire Windows archive to a writable folder and double-click **Start.cmd**. The CPU build runs offline. For optional NVIDIA support, close the app and run **Enable-CUDA.cmd** online. Stop the server with Ctrl+C. Personal data stays in `%LOCALAPPDATA%\VisualDeepLearningStudio\data`.
+Click the gear **设置** at the top right. Under **界面语言 / Language**, choose **English** and click **Done**. Your browser remembers this choice.
 
-## Development
+1. **Load data**. Keep the default Iris model and click **Load sample iris.csv** at the bottom. Open **Data** to see four measurements for each of 150 flowers.
+2. **Run the model**. Click **Run** at the top right. Look for `[150, 3]` in the output. Each flower gets a score for each of three species.
+3. **Watch it learn**. Check **Train & visualize**, set the epoch count to 30 and click the green button at the top right. A new tab shows loss, training accuracy and gradient heatmaps.
 
-Use 64-bit Python 3.14 and Node.js 24. Rust is optional.
+| Inspect a layer | Preview the data |
+| --- | --- |
+| [![Linear layer settings and tensor shapes](docs/en/screenshot.png)](docs/en/screenshot.png) | [![Iris measurements and labels](docs/en/data.png)](docs/en/data.png) |
+| **Check the output** | **Follow training** |
+| [![Output with 150 rows and 3 scores](docs/en/run.png)](docs/en/run.png) | [![Metrics and gradient heatmaps after 30 epochs](docs/en/visualization.png)](docs/en/visualization.png) |
+
+Each run starts with random weights. Saving a model keeps its architecture only. Keep the app local and press `Ctrl+C` in the launch window to stop it.
+
+## Start from source
+
+With Python 3.14 and Node.js 24 installed, run these commands in the project root. The first download depends on your connection.
 
 ```sh
-python backend/setup_backend.py
+python backend/setup_backend.py --no-native
 npm --prefix frontend ci
 python scripts/dev.py
 ```
 
-Open <http://127.0.0.1:5173>. Load the Iris sample in the bottom panel, select the training checkbox and press Ctrl+Enter. Metrics reflect the training set. Saving a graph saves its structure only.
+Open <http://127.0.0.1:5173>. Next time, run only the last command or use `bash start.sh` in Bash.
 
-The service is designed for local use and has no authentication. See [security notes](SECURITY.md), [third-party notices](THIRD_PARTY_NOTICES.md) and the [MIT license](LICENSE).
+[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Sample sources](frontend/public/samples/README.md)
